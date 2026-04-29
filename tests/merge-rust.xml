@@ -1,0 +1,28 @@
+<?xml version="1.0" ?>
+<coverage line-rate="0.5" branch-rate="0" timestamp="1700000000000" version="rust-tarpaulin-0.1">
+	<sources>
+		<source>src</source>
+	</sources>
+	<packages>
+		<package name="crate" line-rate="0.5" branch-rate="0" complexity="0">
+			<classes>
+				<class name="lib.rs" filename="src/lib.rs" line-rate="0.5" branch-rate="0" complexity="0">
+					<methods/>
+					<lines>
+						<line number="1" hits="3" branch="false"/>
+						<line number="2" hits="3" branch="false"/>
+						<line number="5" hits="0" branch="false"/>
+						<line number="6" hits="0" branch="false"/>
+					</lines>
+				</class>
+				<class name="parser.rs" filename="src/parser.rs" line-rate="0.5" branch-rate="0" complexity="0">
+					<methods/>
+					<lines>
+						<line number="10" hits="2" branch="false"/>
+						<line number="20" hits="0" branch="false"/>
+					</lines>
+				</class>
+			</classes>
+		</package>
+	</packages>
+</coverage>

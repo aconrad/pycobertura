@@ -1,6 +1,12 @@
 import click
+import lxml.etree as ET
 
 from pycobertura.cobertura import Cobertura, CoberturaDiff
+from pycobertura.merge import (
+    BranchConflictError,
+    merge_reports,
+    parse_source_path_pattern,
+)
 from pycobertura.reporters import (
     GitHubAnnotationReporter,
     HtmlReporter,
@@ -18,7 +24,10 @@ from pycobertura.reporters import (
     GitHubAnnotationReporterDelta,
 )
 from pycobertura.filesystem import filesystem_factory
-from pycobertura.utils import get_dir_from_file_path
+from pycobertura.utils import (
+    get_dir_from_file_path,
+    get_filenames_that_do_not_match_regex,
+)
 
 pycobertura = click.Group()
 
@@ -351,3 +360,95 @@ def diff(
 
     exit_code = get_exit_code(reporter.differ, source)
     raise SystemExit(exit_code)
+
+
+def _source_path_callback(ctx, param, value):
+    parsed = []
+    for v in value:
+        try:
+            parsed.append(parse_source_path_pattern(v))
+        except ValueError as e:
+            raise click.BadParameter(str(e), ctx=ctx, param=param)
+    return parsed
+
+
+@pycobertura.command(help="""\
+Combine multiple Cobertura XML reports into a single merged report.
+
+Hits are summed across reports for matching lines; files are unioned across
+reports. Branch coverage is merged by taking the entry with the highest
+covered/total ratio. If two reports disagree on the number of branch
+conditions for the same line (e.g. due to conditional compilation), the
+merge aborts with an error.
+
+Use --source-path to canonicalize file paths that differ across reports
+(e.g. between Linux and Windows runs). The pattern identifies a directory
+that begins the canonical path; everything before it in the input filename
+is stripped. A leading '**/' is allowed for clarity.
+
+EXAMPLES
+
+  pycobertura merge linux.xml windows.xml --source-path src/
+
+  pycobertura merge a.xml b.xml c.xml -o merged.xml
+""")
+@click.argument("cobertura_files", nargs=-1, required=True)
+@click.option(
+    "--ignore-regex",
+    default=None,
+    type=str,
+    help="Regex for which files to ignore from each input before merging.",
+)
+@click.option(
+    "--source-path",
+    "source_paths",
+    multiple=True,
+    metavar="<pattern>",
+    callback=_source_path_callback,
+    help="Path pattern (e.g. 'src/' or '**/site-packages/') identifying the "
+    "start of the canonical source path. Repeatable. The first matching "
+    "pattern wins per filename.",
+)
+@click.option(
+    "-o",
+    "--output",
+    metavar="<file>",
+    type=click.File("wb"),
+    help="Write merged XML to <file> instead of stdout.",
+)
+def merge(cobertura_files, ignore_regex, source_paths, output):
+    """combine multiple Cobertura reports into one"""
+    roots = []
+    for path in cobertura_files:
+        try:
+            root = ET.parse(path).getroot()
+        except (ET.XMLSyntaxError, OSError) as e:
+            raise click.ClickException(f"Failed to read {path}: {e}")
+        if ignore_regex:
+            _drop_ignored_classes(root, ignore_regex)
+        roots.append(root)
+
+    try:
+        merged = merge_reports(roots, source_paths=source_paths)
+    except BranchConflictError as e:
+        raise click.ClickException(str(e))
+
+    report = ET.tostring(
+        merged,
+        xml_declaration=True,
+        encoding="UTF-8",
+        pretty_print=True,
+    )
+
+    isatty = True if output is None else output.isatty()
+    click.echo(report, file=output, nl=isatty)
+
+
+def _drop_ignored_classes(root, ignore_regex):
+    """Remove <class> elements whose filename matches ignore_regex from a parsed tree."""
+    classes = root.xpath("./packages/package/classes/class")
+    filenames = [cls.get("filename", "") for cls in classes]
+    keep = set(get_filenames_that_do_not_match_regex(filenames, ignore_regex))
+    for cls in classes:
+        if cls.get("filename", "") not in keep:
+            cls.getparent().remove(cls)

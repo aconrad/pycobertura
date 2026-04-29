@@ -1,0 +1,22 @@
+<?xml version="1.0" ?>
+<coverage line-rate="1.0" branch-rate="1.0" timestamp="1700000001000" version="coverage.py-7.4">
+	<sources>
+		<source>.</source>
+	</sources>
+	<packages>
+		<package name="app" line-rate="1.0" branch-rate="1.0" complexity="0">
+			<classes>
+				<class name="main" filename="app/main.py" line-rate="1.0" branch-rate="1.0" complexity="0">
+					<methods/>
+					<lines>
+						<line number="10" hits="5" branch="true" condition-coverage="100% (2/2)">
+							<conditions>
+								<condition number="0" type="jump" coverage="100%"/>
+							</conditions>
+						</line>
+					</lines>
+				</class>
+			</classes>
+		</package>
+	</packages>
+</coverage>

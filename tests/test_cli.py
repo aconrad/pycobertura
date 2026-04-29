@@ -1255,3 +1255,143 @@ def test_diff__format_yaml__with_ignore_regex():
 
     # Verify total is present
     assert 'Filename: TOTAL' in result.output
+
+
+# ---- merge command ----
+
+
+def test_merge__stdout_output():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(
+        merge,
+        ['tests/merge-rust.xml', 'tests/merge-python.xml'],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    # Output is XML; check it parses and contains expected files.
+    import lxml.etree as ET
+    root = ET.fromstring(result.output.encode("utf-8") if isinstance(result.output, str) else result.output)
+    files = sorted(c.get("filename") for c in root.xpath(".//class"))
+    assert files == sorted(["src/lib.rs", "src/parser.rs", "app/main.py", "app/util.py"])
+
+
+def test_merge__output_to_file(tmp_path):
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    out = tmp_path / "merged.xml"
+    result = runner.invoke(
+        merge,
+        ['tests/merge-rust.xml', 'tests/merge-python.xml', '-o', str(out)],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert out.exists()
+    import lxml.etree as ET
+    root = ET.parse(str(out)).getroot()
+    assert root.tag == "coverage"
+
+
+def test_merge__single_input_roundtrip():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(
+        merge,
+        ['tests/merge-overlap-a.xml'],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+
+
+def test_merge__requires_at_least_one_input():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(merge, [], catch_exceptions=False)
+    assert result.exit_code != 0
+
+
+def test_merge__source_path_unifies_cross_os_paths():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(
+        merge,
+        [
+            'tests/merge-linux.xml',
+            'tests/merge-windows.xml',
+            '--source-path', 'src/',
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    import lxml.etree as ET
+    root = ET.fromstring(result.output.encode("utf-8") if isinstance(result.output, str) else result.output)
+    files = sorted(c.get("filename") for c in root.xpath(".//class"))
+    assert files == ["src/main.py"]
+
+
+def test_merge__source_path_rejects_mid_pattern_wildcard():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(
+        merge,
+        ['tests/merge-rust.xml', '--source-path', 'src/*/foo/'],
+        catch_exceptions=False,
+    )
+    assert result.exit_code != 0
+    assert "unsupported wildcard" in result.output
+
+
+def test_merge__source_path_rejects_missing_trailing_slash():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(
+        merge,
+        ['tests/merge-rust.xml', '--source-path', 'src'],
+        catch_exceptions=False,
+    )
+    assert result.exit_code != 0
+    assert "must end with '/'" in result.output
+
+
+def test_merge__branch_conflict_exits_with_error():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(
+        merge,
+        [
+            'tests/merge-branch-conflict-a.xml',
+            'tests/merge-branch-conflict-b.xml',
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code != 0
+    assert "app/main.py:10" in result.output
+
+
+def test_merge__ignore_regex_drops_files_pre_merge():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(
+        merge,
+        [
+            'tests/merge-rust.xml',
+            'tests/merge-python.xml',
+            '--ignore-regex', r'.*\.rs$',
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    import lxml.etree as ET
+    root = ET.fromstring(result.output.encode("utf-8") if isinstance(result.output, str) else result.output)
+    files = sorted(c.get("filename") for c in root.xpath(".//class"))
+    assert all(not f.endswith(".rs") for f in files)
+    assert "app/main.py" in files

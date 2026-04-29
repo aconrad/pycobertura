@@ -1,0 +1,26 @@
+<?xml version="1.0" ?>
+<coverage line-rate="0.75" branch-rate="0" timestamp="1700000001000" version="coverage.py-7.4">
+	<sources>
+		<source>app</source>
+	</sources>
+	<packages>
+		<package name="app" line-rate="0.75" branch-rate="0" complexity="0">
+			<classes>
+				<class name="main" filename="app/main.py" line-rate="1.0" branch-rate="0" complexity="0">
+					<methods/>
+					<lines>
+						<line number="1" hits="1" branch="false"/>
+						<line number="2" hits="1" branch="false"/>
+					</lines>
+				</class>
+				<class name="util" filename="app/util.py" line-rate="0.5" branch-rate="0" complexity="0">
+					<methods/>
+					<lines>
+						<line number="1" hits="1" branch="false"/>
+						<line number="3" hits="0" branch="false"/>
+					</lines>
+				</class>
+			</classes>
+		</package>
+	</packages>
+</coverage>
