@@ -24,15 +24,15 @@ except ImportError:  # pragma: no cover
 _CONDITION_COVERAGE_RE = re.compile(r"^\s*(\d+)%\s*\((\d+)/(\d+)\)\s*$")
 
 
-def parse_source_path_pattern(pattern: str) -> List[str]:
-    """Validate and tokenize a ``--source-path`` value into literal segments.
+def parse_source_pattern(pattern: str) -> List[str]:
+    """Validate and tokenize a ``--source`` value into literal segments.
 
     A leading ``**/`` is allowed (and stripped); no other wildcards are
     permitted in v1. Pattern must end with ``/``.
     """
     if not pattern.endswith("/"):
         raise ValueError(
-            f"--source-path pattern must end with '/': {pattern!r}"
+            f"--source pattern must end with '/': {pattern!r}"
         )
 
     body = pattern[:-1]
@@ -40,21 +40,21 @@ def parse_source_path_pattern(pattern: str) -> List[str]:
         body = body[len("**/"):]
     elif body == "**":
         raise ValueError(
-            f"--source-path pattern is empty after stripping leading '**/': {pattern!r}"
+            f"--source pattern is empty after stripping leading '**/': {pattern!r}"
         )
 
     if not body:
-        raise ValueError(f"--source-path pattern has no literal segments: {pattern!r}")
+        raise ValueError(f"--source pattern has no literal segments: {pattern!r}")
 
     segments = body.split("/")
     for seg in segments:
         if not seg:
             raise ValueError(
-                f"--source-path pattern has empty segments: {pattern!r}"
+                f"--source pattern has empty segments: {pattern!r}"
             )
         if "*" in seg:
             raise ValueError(
-                f"--source-path pattern uses unsupported wildcard in {seg!r} "
+                f"--source pattern uses unsupported wildcard in {seg!r} "
                 f"(only a leading '**/' is supported in v1): {pattern!r}"
             )
 
@@ -64,10 +64,10 @@ def parse_source_path_pattern(pattern: str) -> List[str]:
 def canonicalize_filename(
     filename: str, patterns: Sequence[Sequence[str]]
 ) -> str:
-    """Normalize separators and apply source-path remapping to ``filename``.
+    """Normalize separators and apply source remapping to ``filename``.
 
     ``patterns`` is the list of segment-lists produced by
-    :func:`parse_source_path_pattern`. The first pattern (in declaration order)
+    :func:`parse_source_pattern`. The first pattern (in declaration order)
     that matches at the leftmost directory boundary wins; the canonical name is
     the suffix starting at the match. If no pattern matches, the filename is
     returned with backslashes normalized to forward slashes.
@@ -89,7 +89,7 @@ def canonicalize_filename(
 
 def merge_reports(
     xml_roots: Sequence[ET._Element],
-    source_paths: Sequence[Sequence[str]] = (),
+    sources: Sequence[Sequence[str]] = (),
 ) -> ET._Element:
     """Merge a sequence of Cobertura ``<coverage>`` roots into one fresh root.
 
@@ -114,7 +114,7 @@ def merge_reports(
             for cls in pkg.iterfind("./classes/class"):
                 class_name = cls.get("name", "") or ""
                 filename = cls.get("filename", "") or ""
-                canonical = canonicalize_filename(filename, source_paths)
+                canonical = canonicalize_filename(filename, sources)
                 key = (class_name, canonical)
                 pkg_classes.setdefault(key, []).append(cls)
 

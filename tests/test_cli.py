@@ -1314,7 +1314,7 @@ def test_merge__requires_at_least_one_input():
     assert result.exit_code != 0
 
 
-def test_merge__source_path_unifies_cross_os_paths():
+def test_merge__source_unifies_cross_os_paths():
     from pycobertura.cli import merge
 
     runner = CliRunner()
@@ -1323,7 +1323,7 @@ def test_merge__source_path_unifies_cross_os_paths():
         [
             'tests/merge-linux.xml',
             'tests/merge-windows.xml',
-            '--source-path', 'src/',
+            '--source', 'src/',
         ],
         catch_exceptions=False,
     )
@@ -1334,26 +1334,26 @@ def test_merge__source_path_unifies_cross_os_paths():
     assert files == ["src/main.py"]
 
 
-def test_merge__source_path_rejects_mid_pattern_wildcard():
+def test_merge__source_rejects_mid_pattern_wildcard():
     from pycobertura.cli import merge
 
     runner = CliRunner()
     result = runner.invoke(
         merge,
-        ['tests/merge-rust.xml', '--source-path', 'src/*/foo/'],
+        ['tests/merge-rust.xml', '--source', 'src/*/foo/'],
         catch_exceptions=False,
     )
     assert result.exit_code != 0
     assert "unsupported wildcard" in result.output
 
 
-def test_merge__source_path_rejects_missing_trailing_slash():
+def test_merge__source_rejects_missing_trailing_slash():
     from pycobertura.cli import merge
 
     runner = CliRunner()
     result = runner.invoke(
         merge,
-        ['tests/merge-rust.xml', '--source-path', 'src'],
+        ['tests/merge-rust.xml', '--source', 'src'],
         catch_exceptions=False,
     )
     assert result.exit_code != 0

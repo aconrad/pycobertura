@@ -5,7 +5,7 @@ from pycobertura.cobertura import Cobertura, CoberturaDiff
 from pycobertura.filesystem import filesystem_factory
 from pycobertura.merge import (
     merge_reports,
-    parse_source_path_pattern,
+    parse_source_pattern,
 )
 from pycobertura.reporters import (
     CsvReporter,
@@ -363,11 +363,11 @@ def diff(
     raise SystemExit(exit_code)
 
 
-def _source_path_callback(ctx, param, value):
+def _source_callback(ctx, param, value):
     parsed = []
     for v in value:
         try:
-            parsed.append(parse_source_path_pattern(v))
+            parsed.append(parse_source_pattern(v))
         except ValueError as e:
             raise click.BadParameter(str(e), ctx=ctx, param=param)
     return parsed
@@ -383,7 +383,7 @@ denominator (most branch outcomes detected, treated as the most complete
 view of the line) and, among ties, the largest numerator (most branches
 covered).
 
-Use --source-path to canonicalize file paths that differ across reports
+Use --source to canonicalize file paths that differ across reports
 (e.g. between Linux and Windows runs). The pattern identifies a directory
 that begins the canonical path; everything before it in the input filename
 is stripped. A leading '**/' is allowed for clarity.
@@ -396,7 +396,7 @@ Limitations:
 
 EXAMPLES
 
-  pycobertura merge linux.xml windows.xml --source-path src/
+  pycobertura merge linux.xml windows.xml --source src/
 
   pycobertura merge a.xml b.xml c.xml -o merged.xml
 """
@@ -409,11 +409,11 @@ EXAMPLES
     help="Regex for which files to ignore from each input before merging.",
 )
 @click.option(
-    "--source-path",
-    "source_paths",
+    "--source",
+    "sources",
     multiple=True,
     metavar="<pattern>",
-    callback=_source_path_callback,
+    callback=_source_callback,
     help="Path pattern (e.g. 'src/' or '**/site-packages/') identifying the "
     "start of the canonical source path. Repeatable. The first matching "
     "pattern wins per filename.",
@@ -425,7 +425,7 @@ EXAMPLES
     type=click.File("wb"),
     help="Write merged XML to <file> instead of stdout.",
 )
-def merge(cobertura_files, ignore_regex, source_paths, output):
+def merge(cobertura_files, ignore_regex, sources, output):
     """combine multiple Cobertura reports into one"""
     roots = []
     for path in cobertura_files:
@@ -437,7 +437,7 @@ def merge(cobertura_files, ignore_regex, source_paths, output):
             _drop_ignored_classes(root, ignore_regex)
         roots.append(root)
 
-    merged = merge_reports(roots, source_paths=source_paths)
+    merged = merge_reports(roots, sources=sources)
 
     report = ET.tostring(
         merged,

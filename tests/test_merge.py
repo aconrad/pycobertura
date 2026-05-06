@@ -6,46 +6,46 @@ import pytest
 from pycobertura.merge import (
     canonicalize_filename,
     merge_reports,
-    parse_source_path_pattern,
+    parse_source_pattern,
 )
 
 
-# ---- parse_source_path_pattern ----
+# ---- parse_source_pattern ----
 
 
-def test_parse_source_path_pattern_literal():
-    assert parse_source_path_pattern("src/") == ["src"]
+def test_parse_source_pattern_literal():
+    assert parse_source_pattern("src/") == ["src"]
 
 
-def test_parse_source_path_pattern_multi_segment():
-    assert parse_source_path_pattern("a/b/c/") == ["a", "b", "c"]
+def test_parse_source_pattern_multi_segment():
+    assert parse_source_pattern("a/b/c/") == ["a", "b", "c"]
 
 
-def test_parse_source_path_pattern_strips_leading_double_star():
-    assert parse_source_path_pattern("**/site-packages/") == ["site-packages"]
-    assert parse_source_path_pattern("**/a/b/") == ["a", "b"]
+def test_parse_source_pattern_strips_leading_double_star():
+    assert parse_source_pattern("**/site-packages/") == ["site-packages"]
+    assert parse_source_pattern("**/a/b/") == ["a", "b"]
 
 
-def test_parse_source_path_pattern_rejects_missing_trailing_slash():
+def test_parse_source_pattern_rejects_missing_trailing_slash():
     with pytest.raises(ValueError, match="must end with '/'"):
-        parse_source_path_pattern("src")
+        parse_source_pattern("src")
 
 
-def test_parse_source_path_pattern_rejects_mid_pattern_wildcard():
+def test_parse_source_pattern_rejects_mid_pattern_wildcard():
     with pytest.raises(ValueError, match="unsupported wildcard"):
-        parse_source_path_pattern("src/*/foo/")
+        parse_source_pattern("src/*/foo/")
     with pytest.raises(ValueError, match="unsupported wildcard"):
-        parse_source_path_pattern("src/**/foo/")
+        parse_source_pattern("src/**/foo/")
 
 
-def test_parse_source_path_pattern_rejects_only_double_star():
+def test_parse_source_pattern_rejects_only_double_star():
     with pytest.raises(ValueError, match="empty after stripping"):
-        parse_source_path_pattern("**/")
+        parse_source_pattern("**/")
 
 
-def test_parse_source_path_pattern_rejects_empty_segment():
+def test_parse_source_pattern_rejects_empty_segment():
     with pytest.raises(ValueError, match="empty segments"):
-        parse_source_path_pattern("a//b/")
+        parse_source_pattern("a//b/")
 
 
 # ---- canonicalize_filename ----
@@ -194,11 +194,11 @@ def test_merge_branch_denominator_mismatch_breaks_ties_by_numerator():
     assert line.get("condition-coverage") == "25% (1/4)"
 
 
-def test_merge_with_source_paths_unifies_cross_os_paths():
+def test_merge_with_sources_unifies_cross_os_paths():
     linux = _parse("tests/merge-linux.xml")
     windows = _parse("tests/merge-windows.xml")
-    patterns = [parse_source_path_pattern("src/")]
-    merged = merge_reports([linux, windows], source_paths=patterns)
+    patterns = [parse_source_pattern("src/")]
+    merged = merge_reports([linux, windows], sources=patterns)
 
     # Both inputs' main.py merge under canonical path
     files = _files(merged)

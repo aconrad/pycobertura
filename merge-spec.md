@@ -22,7 +22,7 @@ for the case where coverage is gathered from:
 ## 2. CLI surface
 
 ```
-pycobertura merge FILE1 [FILE...] [-o OUTPUT] [--ignore-regex REGEX] [--source-path PATTERN]...
+pycobertura merge FILE1 [FILE...] [-o OUTPUT] [--ignore-regex REGEX] [--source PATTERN]...
 ```
 
 | Argument / option              | Required | Repeatable | Description                                                                                              |
@@ -30,15 +30,14 @@ pycobertura merge FILE1 [FILE...] [-o OUTPUT] [--ignore-regex REGEX] [--source-p
 | `FILE...` (positional)         | yes (≥1) | n/a        | One or more Cobertura XML file paths. A single file is accepted (round-trips through the merge pipeline). |
 | `-o`, `--output PATH`          | no       | no         | Write merged XML to PATH. Defaults to stdout (matches `show`/`diff`).                                    |
 | `--ignore-regex REGEX`         | no       | no         | Drop `<class>` elements whose `filename` matches REGEX from each input *before* merging.                 |
-| `--source-path PATTERN`        | no       | yes        | Path pattern identifying the start of the canonical source path. See §4.                                  |
+| `--source PATTERN`             | no       | yes        | Path pattern identifying the start of a source path. See §4.                                  |
 
-Output is always Cobertura XML. There is no `--format` flag — alternative
-formats belong on `pycobertura show` of the merged file.
+Output is always Cobertura XML.
 
 Exit codes:
 - `0` — merge succeeded.
 - `1` (`ExitCodes.EXCEPTION`) — merge failed (input parse error,
-  malformed `--source-path`).
+  malformed `--source`).
 
 ## 3. Merge semantics
 
@@ -85,7 +84,7 @@ outcomes covered and `b` is the total number of branch outcomes.
 For each branch line that appears in 2+ inputs:
 
 1. Parse `(a, b)` from each input's `condition-coverage`.
-2. Restrict the candidates to those with the **largest denominator** `b`. The rationale is that a larger denominator implies more branch outcomes were detected, which we treat as a proxy for the most complete view of the source at that line (e.g. with all conditional-compilation branches active).
+2. Restrict the candidates to those with the largest denominator `b`. The rationale is that a larger denominator implies more branch outcomes were detected, which we treat as a proxy for the most complete view of the source at that line.
 3. Among those candidates, choose the input with the highest numerator `a` and copy its `condition-coverage` (re-emitted as `P% (a/b)` with recomputed P) and `<conditions>` block (deep-copied).
 
 For comparison: gcovr's strict mode aborts on denominator mismatch; lcov
@@ -114,18 +113,18 @@ totals (consistent with the `coverage-04.dtd` convention used by coverage.py).
 | `version`    | `f"pycobertura-{importlib.metadata.version('pycobertura')}"` (e.g. `pycobertura-4.1.0`). The `version` attribute identifies the producer; copying it from a first input would mislabel the merged output. |
 | `timestamp`  | `int(time.time() * 1000)` (Cobertura convention is ms since epoch).                                       |
 
-## 4. Path remapping (`--source-path`)
+## 4. Path remapping (`--source`)
 
 ### 4.1 Motivation
 
 The same source file reported on Linux as
 `/home/runner/work/repo/src/foo.py` and on Windows as
 `C:\Users\runner\work\repo\src\foo.py` must merge to a single canonical
-entry. v1 supports this through repeatable `--source-path` patterns.
+entry. v1 supports this through repeatable `--source` patterns.
 
 ### 4.2 Pattern syntax
 
-A `--source-path` value:
+A `--source` value:
 
 - **Must end with `/`** — the pattern identifies a directory.
 - **May start with `**/`** — accepted for clarity; stripped before
@@ -144,7 +143,7 @@ For every `<class filename="X">` element across inputs:
 
 1. Replace all backslashes in `X` with forward slashes.
 2. Split into directory segments at `/`.
-3. For each declared `--source-path` pattern in order, scan from the
+3. For each declared `--source` pattern in order, scan from the
    leftmost segment onward for the first position where the pattern's
    segments appear contiguously at a directory boundary.
 4. The first declared pattern that matches wins; the canonical filename
@@ -156,8 +155,8 @@ For every `<class filename="X">` element across inputs:
 
 ```
 pycobertura merge linux.xml windows.xml \
-  --source-path 'src/' \
-  --source-path '**/site-packages/'
+  --source 'src/' \
+  --source '**/site-packages/'
 ```
 
 | Input filename                                            | Canonical filename                |
@@ -187,8 +186,8 @@ the same discipline:
 ### 5.1 Public API of `pycobertura.merge`
 
 ```python
-def parse_source_path_pattern(pattern: str) -> list[str]:
-    """Validate and tokenize a --source-path value into literal segments.
+def parse_source_pattern(pattern: str) -> list[str]:
+    """Validate and tokenize a --source value into literal segments.
 
     Raises ValueError on malformed patterns (mid-pattern wildcard, missing
     trailing '/', empty after stripping leading '**/').
@@ -197,7 +196,7 @@ def parse_source_path_pattern(pattern: str) -> list[str]:
 def canonicalize_filename(
     filename: str, patterns: Sequence[Sequence[str]]
 ) -> str:
-    """Normalize separators and apply source-path remapping.
+    """Normalize separators and apply source remapping.
 
     First pattern (in declaration order) that matches at the leftmost
     directory boundary wins. If no pattern matches, returns the filename
@@ -206,7 +205,7 @@ def canonicalize_filename(
 
 def merge_reports(
     xml_roots: Sequence[lxml.etree._Element],
-    source_paths: Sequence[Sequence[str]] = (),
+    sources: Sequence[Sequence[str]] = (),
 ) -> lxml.etree._Element:
     """Merge a sequence of Cobertura <coverage> roots into a fresh root.
 
@@ -229,7 +228,7 @@ encoding="UTF-8", pretty_print=True)` and emitted via
 
 `tests/test_merge.py` covers the algorithm and the public functions:
 
-- `parse_source_path_pattern`: literal segments, leading `**/`, error
+- `parse_source_pattern`: literal segments, leading `**/`, error
   cases (missing trailing slash, mid-pattern wildcard, only `**/`,
   empty segment).
 - `canonicalize_filename`: separator normalization, segment match,
@@ -238,7 +237,7 @@ encoding="UTF-8", pretty_print=True)` and emitted via
 - `merge_reports`: disjoint files, overlapping files (hit summation,
   line union), branch coverage with max-numerator selection, branch
   denominator mismatch resolved by largest-denominator-then-largest-
-  numerator, cross-OS path unification with `--source-path`, multi-
+  numerator, cross-OS path unification with `--source`, multi-
   class-per-file preservation, no-branch-rate input, empty methods,
   single-input round-trip, input-immutability invariant, version
   attribute, source union, root-level rate aggregation, empty input
@@ -247,8 +246,8 @@ encoding="UTF-8", pretty_print=True)` and emitted via
 `tests/test_cli.py` covers the CLI surface:
 
 - stdout default, `-o` to file, single positional input, missing
-  positional input (Click usage error), `--source-path` cross-OS unify,
-  malformed `--source-path` (mid-pattern wildcard, missing trailing
+  positional input (Click usage error), `--source` cross-OS unify,
+  malformed `--source` (mid-pattern wildcard, missing trailing
   slash) → `BadParameter`, branch denominator mismatch merges
   successfully (largest denominator wins), `--ignore-regex` drops files
   pre-merge.
@@ -258,13 +257,13 @@ encoding="UTF-8", pretty_print=True)` and emitted via
 These are intentionally out of scope for v1; revisit only when a real
 need surfaces.
 
-- **Full glob support in `--source-path`** (`*`, `**` mid-pattern). v1
+- **Full glob support in `--source`** (`*`, `**` mid-pattern). v1
   is prefix-match-only.
-- **Per-input source-path rules.** v1 applies all patterns to all inputs
+- **Per-input source rules.** v1 applies all patterns to all inputs
   uniformly.
 - **Conflict-resolution modes for non-branch fields** (`--strict`,
   `--merge-mode`).
-- **Config-file form of source-path rules** (e.g. reading from
+- **Config-file form of source rules** (e.g. reading from
   `pyproject.toml` or `.coveragerc`-style `[paths]` groups).
 - **Stdin input.**
 - **Re-serialization on the `Cobertura` class itself** (`to_xml`,
@@ -287,7 +286,7 @@ need surfaces.
   earlier strict rule, matching gcovr's default) made the merge command
   unusable in exactly the case it was designed for: combining reports
   from runs with different feature flags or platforms.
-- **`--source-path` over `OLD=NEW` substitution or coverage.py-style
+- **`--source` over `OLD=NEW` substitution or coverage.py-style
   groups.** Reads naturally — "treat `src/` as a logical source root" —
   and one flag per logical root scales cleanly. The user names the
   destination directory once instead of enumerating every absolute
