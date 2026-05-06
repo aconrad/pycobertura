@@ -4,7 +4,6 @@ import lxml.etree as ET
 import pytest
 
 from pycobertura.merge import (
-    BranchConflictError,
     canonicalize_filename,
     merge_reports,
     parse_source_path_pattern,
@@ -155,11 +154,44 @@ def test_merge_branch_lines_takes_max_coverage():
     assert line.get("hits") == "8"
 
 
-def test_merge_branch_denominator_conflict_raises():
-    a = _parse("tests/merge-branch-conflict-a.xml")  # 1/2
-    b = _parse("tests/merge-branch-conflict-b.xml")  # 1/3
-    with pytest.raises(BranchConflictError, match="app/main.py:10"):
-        merge_reports([a, b])
+def test_merge_branch_denominator_mismatch_picks_largest_denominator():
+    # a has 1/2 with 3 hits; b has 1/3 with 2 hits. Differing denominators no
+    # longer raise — largest denominator wins (treated as the most complete
+    # view of the source at that line), then largest numerator breaks ties.
+    a = _parse("tests/merge-branch-conflict-a.xml")
+    b = _parse("tests/merge-branch-conflict-b.xml")
+    merged = merge_reports([a, b])
+    line = _line(merged, "app/main.py", 10)
+    assert line.get("branch") == "true"
+    assert line.get("condition-coverage") == "33% (1/3)"
+    # hits are still summed across inputs
+    assert line.get("hits") == "5"
+
+
+def test_merge_branch_denominator_mismatch_breaks_ties_by_numerator():
+    # Build two roots in-memory that share a denominator-mismatching line where
+    # the smaller-denominator entry has the bigger numerator. Largest
+    # denominator must still win.
+    def _root(num, denom, hits):
+        xml = f"""<?xml version="1.0" ?>
+<coverage>
+  <sources><source>.</source></sources>
+  <packages><package name="app">
+    <classes><class name="m" filename="app/m.py">
+      <methods/>
+      <lines>
+        <line number="1" hits="{hits}" branch="true" condition-coverage="50% ({num}/{denom})"/>
+      </lines>
+    </class></classes>
+  </package></packages>
+</coverage>"""
+        return ET.fromstring(xml.encode("utf-8"))
+
+    a = _root(2, 2, 1)  # fully covered, but only 2 branches detected
+    b = _root(1, 4, 1)  # 4 branches detected, only 1 covered
+    merged = merge_reports([a, b])
+    line = _line(merged, "app/m.py", 1)
+    assert line.get("condition-coverage") == "25% (1/4)"
 
 
 def test_merge_with_source_paths_unifies_cross_os_paths():

@@ -2,28 +2,27 @@ import click
 import lxml.etree as ET
 
 from pycobertura.cobertura import Cobertura, CoberturaDiff
+from pycobertura.filesystem import filesystem_factory
 from pycobertura.merge import (
-    BranchConflictError,
     merge_reports,
     parse_source_path_pattern,
 )
 from pycobertura.reporters import (
-    GitHubAnnotationReporter,
-    HtmlReporter,
-    TextReporter,
     CsvReporter,
-    MarkdownReporter,
-    JsonReporter,
-    YamlReporter,
-    HtmlReporterDelta,
-    TextReporterDelta,
     CsvReporterDelta,
-    MarkdownReporterDelta,
-    JsonReporterDelta,
-    YamlReporterDelta,
+    GitHubAnnotationReporter,
     GitHubAnnotationReporterDelta,
+    HtmlReporter,
+    HtmlReporterDelta,
+    JsonReporter,
+    JsonReporterDelta,
+    MarkdownReporter,
+    MarkdownReporterDelta,
+    TextReporter,
+    TextReporterDelta,
+    YamlReporter,
+    YamlReporterDelta,
 )
-from pycobertura.filesystem import filesystem_factory
 from pycobertura.utils import (
     get_dir_from_file_path,
     get_filenames_that_do_not_match_regex,
@@ -199,7 +198,8 @@ delta_reporters = {
 }
 
 
-@pycobertura.command(help="""\
+@pycobertura.command(
+    help="""\
 The diff command compares and shows the changes between two Cobertura reports.
 
 NOTE: Reporting missing lines or showing the source code with the diff command
@@ -210,7 +210,8 @@ location. If the source is not accessible from the report's location, the
 options `--source1` and `--source2` are necessary to point to the source code
 directories (or zip archives). If the source is not available at all, pass
 `--no-source` but missing lines and source code will not be reported.
-""")
+"""
+)
 @click.argument("cobertura_file1")
 @click.argument("cobertura_file2")
 @click.option(
@@ -372,26 +373,34 @@ def _source_path_callback(ctx, param, value):
     return parsed
 
 
-@pycobertura.command(help="""\
+@pycobertura.command(
+    help="""\
 Combine multiple Cobertura XML reports into a single merged report.
 
 Hits are summed across reports for matching lines; files are unioned across
-reports. Branch coverage is merged by taking the entry with the highest
-covered/total ratio. If two reports disagree on the number of branch
-conditions for the same line (e.g. due to conditional compilation), the
-merge aborts with an error.
+reports. Branch coverage is merged by taking the entry with the largest
+denominator (most branch outcomes detected, treated as the most complete
+view of the line) and, among ties, the largest numerator (most branches
+covered).
 
 Use --source-path to canonicalize file paths that differ across reports
 (e.g. between Linux and Windows runs). The pattern identifies a directory
 that begins the canonical path; everything before it in the input filename
 is stripped. A leading '**/' is allowed for clarity.
 
+Limitations:
+- Merged branch coverage is the maximum across reports, so if different branches
+  are coveraged in different reports, the merged report may not capture that.
+  This is a limitation of the Cobertura XML format, which stores only the
+  fraction of branched covered, not which ones.
+
 EXAMPLES
 
   pycobertura merge linux.xml windows.xml --source-path src/
 
   pycobertura merge a.xml b.xml c.xml -o merged.xml
-""")
+"""
+)
 @click.argument("cobertura_files", nargs=-1, required=True)
 @click.option(
     "--ignore-regex",
@@ -428,10 +437,7 @@ def merge(cobertura_files, ignore_regex, source_paths, output):
             _drop_ignored_classes(root, ignore_regex)
         roots.append(root)
 
-    try:
-        merged = merge_reports(roots, source_paths=source_paths)
-    except BranchConflictError as e:
-        raise click.ClickException(str(e))
+    merged = merge_reports(roots, source_paths=source_paths)
 
     report = ET.tostring(
         merged,

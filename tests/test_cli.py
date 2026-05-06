@@ -1360,20 +1360,24 @@ def test_merge__source_path_rejects_missing_trailing_slash():
     assert "must end with '/'" in result.output
 
 
-def test_merge__branch_conflict_exits_with_error():
+def test_merge__branch_denominator_mismatch_succeeds():
     from pycobertura.cli import merge
 
     runner = CliRunner()
     result = runner.invoke(
         merge,
         [
-            'tests/merge-branch-conflict-a.xml',
-            'tests/merge-branch-conflict-b.xml',
+            'tests/merge-branch-conflict-a.xml',  # 1/2
+            'tests/merge-branch-conflict-b.xml',  # 1/3
         ],
         catch_exceptions=False,
     )
-    assert result.exit_code != 0
-    assert "app/main.py:10" in result.output
+    assert result.exit_code == 0
+    import lxml.etree as ET
+    root = ET.fromstring(result.output.encode("utf-8") if isinstance(result.output, str) else result.output)
+    line = root.xpath(".//class[@filename='app/main.py']/lines/line[@number='10']")[0]
+    # Largest denominator wins: 1/3 from the second input.
+    assert line.get("condition-coverage") == "33% (1/3)"
 
 
 def test_merge__ignore_regex_drops_files_pre_merge():

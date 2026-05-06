@@ -24,12 +24,6 @@ except ImportError:  # pragma: no cover
 _CONDITION_COVERAGE_RE = re.compile(r"^\s*(\d+)%\s*\((\d+)/(\d+)\)\s*$")
 
 
-class BranchConflictError(Exception):
-    """Raised when two reports disagree on the number of branch conditions for
-    the same source line, which implies the line was generated from different
-    code (e.g. conditional compilation) and cannot be safely merged."""
-
-
 def parse_source_path_pattern(pattern: str) -> List[str]:
     """Validate and tokenize a ``--source-path`` value into literal segments.
 
@@ -99,9 +93,7 @@ def merge_reports(
 ) -> ET._Element:
     """Merge a sequence of Cobertura ``<coverage>`` roots into one fresh root.
 
-    Inputs are treated as read-only. Raises :class:`BranchConflictError` when
-    two inputs report different branch-condition denominators for the same
-    line.
+    Inputs are treated as read-only.
     """
     if not xml_roots:
         raise ValueError("merge_reports requires at least one input root")
@@ -222,7 +214,7 @@ def _merge_class(
         m_elem.set("signature", m_sig)
         m_lines_elem = ET.SubElement(m_elem, "lines")
         m_lines_count, m_hits, m_branches, m_branch_hits = _emit_merged_lines(
-            lines_by_number, m_lines_elem, canonical_filename
+            lines_by_number, m_lines_elem
         )
         m_elem.set("line-rate", _rate_str(m_hits, m_lines_count))
         m_elem.set("branch-rate", _rate_str(m_branch_hits, m_branches))
@@ -233,7 +225,7 @@ def _merge_class(
     cls_lines_elem = ET.SubElement(cls_elem, "lines")
     if class_lines:
         c_total, c_hits, c_branches, c_branch_hits = _emit_merged_lines(
-            class_lines, cls_lines_elem, canonical_filename
+            class_lines, cls_lines_elem
         )
     else:
         # Build from union of merged method lines.
@@ -242,7 +234,7 @@ def _merge_class(
             for n, line_elems in lines_by_number.items():
                 union.setdefault(n, []).extend(line_elems)
         c_total, c_hits, c_branches, c_branch_hits = _emit_merged_lines(
-            union, cls_lines_elem, canonical_filename
+            union, cls_lines_elem
         )
 
     cls_elem.set("line-rate", _rate_str(c_hits, c_total))
@@ -267,7 +259,6 @@ def _merge_class(
 def _emit_merged_lines(
     lines_by_number: "OrderedDict[int, List[ET._Element]]",
     parent: ET._Element,
-    filename: str,
 ) -> Tuple[int, int, int, int]:
     """Append merged <line> children to ``parent``. Returns (total, hits, branches, branch_hits)."""
     total = 0
@@ -277,7 +268,7 @@ def _emit_merged_lines(
 
     for n in sorted(lines_by_number):
         line_elems = lines_by_number[n]
-        merged = _merge_line_elements(n, line_elems, filename)
+        merged = _merge_line_elements(n, line_elems)
         parent.append(merged)
         total += 1
         if _line_is_hit(merged):
@@ -294,7 +285,7 @@ def _emit_merged_lines(
 
 
 def _merge_line_elements(
-    line_no: int, line_elems: Sequence[ET._Element], filename: str
+    line_no: int, line_elems: Sequence[ET._Element]
 ) -> ET._Element:
     new_line = ET.Element("line")
     new_line.set("number", str(line_no))
@@ -310,7 +301,6 @@ def _merge_line_elements(
         return new_line
 
     parsed_entries = []  # list of (a, b, source_element)
-    denom = None
     for el in branch_elems:
         cc = el.get("condition-coverage")
         if not cc:
@@ -319,19 +309,14 @@ def _merge_line_elements(
         if parsed is None:
             continue
         a, b = parsed
-        if denom is None:
-            denom = b
-        elif b != denom:
-            raise BranchConflictError(
-                f"Conflicting branch counts at {filename}:{line_no}: "
-                f"{denom} vs {b}"
-            )
         parsed_entries.append((a, b, el))
 
     if not parsed_entries:
         return new_line
 
-    best_a, best_b, best_el = max(parsed_entries, key=lambda x: x[0])
+    # Largest denominator wins (most complete view of branch outcomes); break
+    # ties by largest numerator (most branches actually covered).
+    best_a, best_b, best_el = max(parsed_entries, key=lambda x: (x[1], x[0]))
     pct = int(round(100 * best_a / best_b)) if best_b > 0 else 0
     new_line.set("condition-coverage", f"{pct}% ({best_a}/{best_b})")
 
