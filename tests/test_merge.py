@@ -256,9 +256,9 @@ def test_merge_branch_lines_takes_max_coverage():
 
 
 def test_merge_branch_denominator_mismatch_picks_largest_denominator():
-    # a has 1/2 with 3 hits; b has 1/3 with 2 hits. Differing denominators no
-    # longer raise — largest denominator wins (treated as the most complete
-    # view of the source at that line), then largest numerator breaks ties.
+    # a has 1/2 with 3 hits; b has 1/3 with 2 hits. Largest denominator wins
+    # (treated as the most complete view of the source at that line), then
+    # largest numerator breaks ties.
     a = _parse("tests/merge-branch-conflict-a.xml")
     b = _parse("tests/merge-branch-conflict-b.xml")
     merged = merge_reports([a, b])

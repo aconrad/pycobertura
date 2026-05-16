@@ -1,6 +1,5 @@
 # `pycobertura merge` — Feature Specification
 
-Status: **v1** (initial implementation)
 Module: [`pycobertura/merge.py`](pycobertura/merge.py)
 CLI command: [`pycobertura/cli.py`](pycobertura/cli.py) `merge`
 Tests: [`tests/test_merge.py`](tests/test_merge.py), `merge` cases in [`tests/test_cli.py`](tests/test_cli.py)
@@ -84,10 +83,15 @@ outcomes covered and `b` is the total number of branch outcomes.
 For each branch line that appears in 2+ inputs:
 
 1. Parse `(a, b)` from each input's `condition-coverage`.
-2. Restrict the candidates to those with the largest denominator `b`. The rationale is that a larger denominator implies more branch outcomes were detected, which we treat as a proxy for the most complete view of the source at that line.
-3. Among those candidates, choose the input with the highest numerator `a` and copy its `condition-coverage` (re-emitted as `P% (a/b)` with recomputed P) and `<conditions>` block (deep-copied).
+2. Restrict the candidates to those with the largest denominator `b`. A
+   larger denominator implies more branch outcomes were detected, which
+   we treat as a proxy for the most complete view of the source at that
+   line.
+3. Among those candidates, choose the input with the highest numerator
+   `a` and copy its `condition-coverage` (re-emitted as `P% (a/b)` with
+   recomputed P) and `<conditions>` block (deep-copied).
 
-For comparison: gcovr's strict mode aborts on denominator mismatch; lcovz
+For comparison: gcovr's strict mode aborts on denominator mismatch; lcov
 silently merges (with documented data-loss bugs); coverage.py rejects
 type-level mismatches; JaCoCo/cobertura-merge tools tend to silently merge
 or drop information. Pycobertura prefers the largest-denominator entry
@@ -206,10 +210,10 @@ the same discipline:
   `_Element` tree built via `lxml.etree.Element` / `SubElement`, with
   `copy.deepcopy` for whole subtree carry-overs (e.g. `<conditions>`
   blocks chosen via the §3.4 rule).
-- **No builder type in v1.** Direct construction via `SubElement` is
-  sufficient. A `CoberturaBuilder` class would be premature.
-- **No `Cobertura.to_xml()` method.** The `Cobertura` class stays
-  read-only and aggressively memoized; merge operates on raw lxml trees.
+- **Merge operates on raw lxml trees.** The `Cobertura` class stays
+  read-only and aggressively memoized; the merge module reads inputs
+  directly through lxml without constructing `Cobertura` instances and
+  emits output by building a fresh tree.
 
 ### 5.1 Public API of `pycobertura.merge`
 
@@ -287,23 +291,7 @@ encoding="UTF-8", pretty_print=True)` and emitted via
   `BadParameter`, branch denominator mismatch merges successfully
   (largest denominator wins), `--ignore-regex` drops files pre-merge.
 
-## 7. Deferred to future iterations
-
-These are intentionally out of scope for v1; revisit only when a real
-need surfaces.
-
-- **Per-input source rules.** v1 applies all patterns to all inputs
-  uniformly.
-- **Conflict-resolution modes for non-branch fields** (`--strict`,
-  `--merge-mode`).
-- **Config-file form of source rules** (e.g. reading from
-  `pyproject.toml` or `.coveragerc`-style `[paths]` groups).
-- **Stdin input.**
-- **Re-serialization on the `Cobertura` class itself** (`to_xml`,
-  `CoberturaBuilder`). Introduce only when a second consumer of XML
-  serialization appears in the codebase.
-
-## 8. Design rationale (why these choices)
+## 7. Design rationale (why these choices)
 
 - **Variadic positional inputs, default to stdout, optional `-o`.**
   Matches `show`/`diff`. Globbing (`coverage-*.xml`) is the dominant CI
@@ -314,11 +302,12 @@ need surfaces.
   one build). The largest-denominator entry sees the most branches, so
   we treat it as the most complete view of that line and use its
   numerator/conditions directly. This loses no information relative to
-  the smaller-denominator entries — they describe a strict subset of the
-  branch outcomes the larger entry already accounts for. Aborting (the
-  earlier strict rule, matching gcovr's default) made the merge command
-  unusable in exactly the case it was designed for: combining reports
-  from runs with different feature flags or platforms.
+  the smaller-denominator entries — they describe a strict subset of
+  the branch outcomes the larger entry already accounts for. The
+  alternative of aborting on mismatch (gcovr's strict-mode behavior)
+  would make the merge command unusable in exactly the case it is
+  designed for: combining reports from runs with different feature
+  flags or platforms.
 - **`--source` as a prefix to strip, not an OLD=NEW substitution.**
   Each pattern names where a logical root lives on a given filesystem;
   the canonical filename is whatever follows. Users declare one
@@ -343,9 +332,8 @@ need surfaces.
   output, but a tool-name-prefixed `version` would deviate from the
   ecosystem and risk breaking downstream parsers that try to coerce the
   attribute to a number.
-- **No `to_xml()` on `Cobertura`.** Adding write methods to a
-  read-only, memoized class invites cache-coherence bugs. Keep merge as
-  a pure tree transformation in its own module.
 - **Pure functions returning fresh trees.** Matches the rest of the
-  codebase (`utils.py` and `Cobertura` are input-immutable). A builder
-  type would be premature for the v1 scope.
+  codebase (`utils.py` and `Cobertura` are input-immutable). The merge
+  module produces a new tree rather than mutating any input, which
+  keeps `Cobertura`'s memoized read API safe and the merge logic easy
+  to reason about in isolation.
