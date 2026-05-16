@@ -1,5 +1,3 @@
-import copy
-
 import lxml.etree as ET
 import pytest
 
@@ -20,26 +18,59 @@ def test_parse_source_pattern_multi_segment():
     assert parse_source_pattern("a/b/c/") == ["a", "b", "c"]
 
 
-def test_parse_source_pattern_strips_leading_double_star():
-    assert parse_source_pattern("**/site-packages/") == ["site-packages"]
-    assert parse_source_pattern("**/a/b/") == ["a", "b"]
+def test_parse_source_pattern_trailing_slash_optional():
+    assert parse_source_pattern("src") == ["src"]
+    assert parse_source_pattern("a/b/c") == ["a", "b", "c"]
 
 
-def test_parse_source_pattern_rejects_missing_trailing_slash():
-    with pytest.raises(ValueError, match="must end with '/'"):
-        parse_source_pattern("src")
+def test_parse_source_pattern_leading_slash_optional():
+    assert parse_source_pattern("/src/") == ["src"]
+    assert parse_source_pattern("/src") == ["src"]
+    assert parse_source_pattern("/Users/jdoe/proj/") == ["Users", "jdoe", "proj"]
 
 
-def test_parse_source_pattern_rejects_mid_pattern_wildcard():
-    with pytest.raises(ValueError, match="unsupported wildcard"):
-        parse_source_pattern("src/*/foo/")
-    with pytest.raises(ValueError, match="unsupported wildcard"):
-        parse_source_pattern("src/**/foo/")
+def test_parse_source_pattern_normalizes_backslashes():
+    assert parse_source_pattern("C:\\Users\\runner\\repo\\") == [
+        "C:", "Users", "runner", "repo"
+    ]
+    assert parse_source_pattern("C:\\Users\\runner\\repo") == [
+        "C:", "Users", "runner", "repo"
+    ]
 
 
-def test_parse_source_pattern_rejects_only_double_star():
-    with pytest.raises(ValueError, match="empty after stripping"):
+def test_parse_source_pattern_double_star_segment():
+    assert parse_source_pattern("**/site-packages/") == ["**", "site-packages"]
+    assert parse_source_pattern("**/a/b/") == ["**", "a", "b"]
+
+
+def test_parse_source_pattern_single_star_segment():
+    assert parse_source_pattern("*/foo.py") == ["*", "foo.py"]
+    assert parse_source_pattern("**/build/*/src/") == [
+        "**", "build", "*", "src"
+    ]
+
+
+def test_parse_source_pattern_rejects_in_segment_wildcard():
+    with pytest.raises(ValueError, match="in-segment wildcard"):
+        parse_source_pattern("src/*name/")
+    with pytest.raises(ValueError, match="in-segment wildcard"):
+        parse_source_pattern("src/lib*/")
+    with pytest.raises(ValueError, match="in-segment wildcard"):
+        parse_source_pattern("src/na*me/")
+
+
+def test_parse_source_pattern_rejects_lone_double_star():
+    with pytest.raises(ValueError, match="matches everything"):
         parse_source_pattern("**/")
+    with pytest.raises(ValueError, match="matches everything"):
+        parse_source_pattern("**")
+
+
+def test_parse_source_pattern_rejects_empty():
+    with pytest.raises(ValueError, match="empty"):
+        parse_source_pattern("")
+    with pytest.raises(ValueError, match="empty"):
+        parse_source_pattern("/")
 
 
 def test_parse_source_pattern_rejects_empty_segment():
@@ -54,32 +85,85 @@ def test_canonicalize_filename_no_patterns_normalizes_separators():
     assert canonicalize_filename(r"a\b\c.py", []) == "a/b/c.py"
 
 
-def test_canonicalize_filename_matches_segment():
-    patterns = [["src"]]
+def test_canonicalize_filename_strips_project_root_linux():
+    patterns = [["Users", "jdoe", "proj"]]
     assert (
-        canonicalize_filename("/home/runner/work/repo/src/foo.py", patterns)
+        canonicalize_filename("/Users/jdoe/proj/src/foo.py", patterns)
         == "src/foo.py"
     )
 
 
-def test_canonicalize_filename_matches_windows_path():
-    patterns = [["src"]]
+def test_canonicalize_filename_strips_project_root_windows():
+    patterns = [["C:", "Users", "runner", "repo"]]
     assert (
-        canonicalize_filename(r"C:\Users\runner\work\repo\src\foo.py", patterns)
+        canonicalize_filename(r"C:\Users\runner\repo\src\foo.py", patterns)
         == "src/foo.py"
     )
 
 
-def test_canonicalize_filename_matches_at_start():
+def test_canonicalize_filename_cross_os_unification():
+    patterns = [
+        ["Users", "jdoe", "proj"],
+        ["C:", "Users", "runner", "repo"],
+    ]
+    a = canonicalize_filename("/Users/jdoe/proj/src/foo.py", patterns)
+    b = canonicalize_filename(
+        r"C:\Users\runner\repo\src\foo.py", patterns
+    )
+    assert a == b == "src/foo.py"
+
+
+def test_canonicalize_filename_strips_single_segment_prefix():
     patterns = [["src"]]
-    assert canonicalize_filename("src/foo.py", patterns) == "src/foo.py"
+    assert canonicalize_filename("src/foo.py", patterns) == "foo.py"
 
 
 def test_canonicalize_filename_matches_multi_segment_pattern():
     patterns = [["src", "main"]]
     assert (
-        canonicalize_filename("/foo/bar/src/main/python/app.py", patterns)
-        == "src/main/python/app.py"
+        canonicalize_filename("src/main/python/app.py", patterns)
+        == "python/app.py"
+    )
+
+
+def test_canonicalize_filename_double_star_leftmost():
+    patterns = [["**", "site-packages"]]
+    assert (
+        canonicalize_filename(
+            "/usr/lib/python3.11/site-packages/mypkg/__init__.py", patterns
+        )
+        == "mypkg/__init__.py"
+    )
+    # Two site-packages — leftmost wins.
+    assert (
+        canonicalize_filename(
+            "/a/site-packages/b/site-packages/c.py", patterns
+        )
+        == "b/site-packages/c.py"
+    )
+
+
+def test_canonicalize_filename_double_star_matches_zero_segments():
+    patterns = [["**", "src"]]
+    assert canonicalize_filename("src/foo.py", patterns) == "foo.py"
+
+
+def test_canonicalize_filename_single_star_one_segment():
+    patterns = [["*", "foo.py"]]
+    # '*' matches 'a', then 'foo.py' matches; whole path consumed.
+    assert canonicalize_filename("a/foo.py", patterns) == ""
+    # 'a/b/foo.py' has 'b' as second segment, not 'foo.py' → no match.
+    assert (
+        canonicalize_filename("a/b/foo.py", patterns) == "a/b/foo.py"
+    )
+
+
+def test_canonicalize_filename_anchored_not_match_anywhere():
+    patterns = [["src"]]
+    # Without leading '**', a pattern only matches at the start.
+    assert (
+        canonicalize_filename("/home/runner/repo/src/foo.py", patterns)
+        == "/home/runner/repo/src/foo.py"
     )
 
 
@@ -88,24 +172,26 @@ def test_canonicalize_filename_no_match_normalizes_only():
     assert canonicalize_filename(r"foo\bar\baz.py", patterns) == "foo/bar/baz.py"
 
 
-def test_canonicalize_filename_first_pattern_wins():
-    patterns = [["src"], ["site-packages"]]
-    # Both could potentially match if path had both; first declared wins.
+def test_canonicalize_filename_no_match_preserves_leading_slash():
+    patterns = [["src"]]
     assert (
-        canonicalize_filename("/x/site-packages/src/foo.py", patterns) == "src/foo.py"
+        canonicalize_filename("/some/random/path.py", patterns)
+        == "/some/random/path.py"
     )
 
 
-def test_canonicalize_filename_leftmost_match_wins():
-    patterns = [["src"]]
-    # Two `src` directories — leftmost wins.
-    assert canonicalize_filename("/a/src/b/src/c.py", patterns) == "src/b/src/c.py"
+def test_canonicalize_filename_first_pattern_wins():
+    patterns = [["src"], ["*"]]
+    # Both could match; first declared wins.
+    assert canonicalize_filename("src/foo.py", patterns) == "foo.py"
 
 
 def test_canonicalize_filename_partial_segment_does_not_match():
     patterns = [["src"]]
     # 'mysrc' should not match 'src'.
-    assert canonicalize_filename("/foo/mysrc/bar.py", patterns) == "/foo/mysrc/bar.py"
+    assert (
+        canonicalize_filename("mysrc/bar.py", patterns) == "mysrc/bar.py"
+    )
 
 
 # ---- merge_reports ----
@@ -212,7 +298,10 @@ def test_merge_branch_denominator_mismatch_breaks_ties_by_numerator():
 def test_merge_with_sources_unifies_cross_os_paths():
     linux = _parse("tests/merge-linux.xml")
     windows = _parse("tests/merge-windows.xml")
-    patterns = [parse_source_pattern("src/")]
+    patterns = [
+        parse_source_pattern("/home/runner/work/repo/"),
+        parse_source_pattern("C:/Users/runner/work/repo/"),
+    ]
     merged = merge_reports([linux, windows], sources=patterns)
 
     # Both inputs' main.py merge under canonical path

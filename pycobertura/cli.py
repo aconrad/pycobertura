@@ -383,10 +383,12 @@ denominator (most branch outcomes detected, treated as the most complete
 view of the line) and, among ties, the largest numerator (most branches
 covered).
 
-Use --source to canonicalize file paths that differ across reports
-(e.g. between Linux and Windows runs). The pattern identifies a directory
-that begins the canonical path; everything before it in the input filename
-is stripped. A leading '**/' is allowed for clarity.
+Use --source to canonicalize file paths that differ across reports (e.g.
+between Linux and Windows runs). A --source pattern names a filesystem
+prefix that identifies a logical root; the matching prefix is stripped
+from each filename. Patterns are anchored: 'src/' matches only at the
+start of a path. Use '**/' to match anywhere; '*' matches a single path
+segment.
 
 Limitations:
 - Merged branch coverage is the maximum across reports, so if different branches
@@ -396,7 +398,9 @@ Limitations:
 
 EXAMPLES
 
-  pycobertura merge linux.xml windows.xml --source src/
+  pycobertura merge linux.xml windows.xml \\
+    --source '/home/runner/work/repo/' \\
+    --source 'C:/Users/runner/work/repo/'
 
   pycobertura merge a.xml b.xml c.xml -o merged.xml
 """
@@ -414,9 +418,10 @@ EXAMPLES
     multiple=True,
     metavar="<pattern>",
     callback=_source_callback,
-    help="Path pattern (e.g. 'src/' or '**/site-packages/') identifying the "
-    "start of the canonical source path. Repeatable. The first matching "
-    "pattern wins per filename.",
+    help="Filesystem prefix identifying a logical root; the matching "
+    "prefix is stripped from each filename. Patterns are anchored at "
+    "the start of the path; use '**/' for match-anywhere (e.g. "
+    "'**/site-packages/'). Repeatable; first match wins.",
 )
 @click.option(
     "-o",

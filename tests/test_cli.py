@@ -1323,7 +1323,8 @@ def test_merge__source_unifies_cross_os_paths():
         [
             'tests/merge-linux.xml',
             'tests/merge-windows.xml',
-            '--source', 'src/',
+            '--source', '/home/runner/work/repo/',
+            '--source', 'C:/Users/runner/work/repo/',
         ],
         catch_exceptions=False,
     )
@@ -1334,30 +1335,30 @@ def test_merge__source_unifies_cross_os_paths():
     assert files == ["src/main.py"]
 
 
-def test_merge__source_rejects_mid_pattern_wildcard():
+def test_merge__source_rejects_in_segment_wildcard():
     from pycobertura.cli import merge
 
     runner = CliRunner()
     result = runner.invoke(
         merge,
-        ['tests/merge-rust.xml', '--source', 'src/*/foo/'],
+        ['tests/merge-rust.xml', '--source', 'src/*name/'],
         catch_exceptions=False,
     )
     assert result.exit_code != 0
-    assert "unsupported wildcard" in result.output
+    assert "in-segment wildcard" in result.output
 
 
-def test_merge__source_rejects_missing_trailing_slash():
+def test_merge__source_rejects_lone_double_star():
     from pycobertura.cli import merge
 
     runner = CliRunner()
     result = runner.invoke(
         merge,
-        ['tests/merge-rust.xml', '--source', 'src'],
+        ['tests/merge-rust.xml', '--source', '**/'],
         catch_exceptions=False,
     )
     assert result.exit_code != 0
-    assert "must end with '/'" in result.output
+    assert "matches everything" in result.output
 
 
 def test_merge__branch_denominator_mismatch_succeeds():

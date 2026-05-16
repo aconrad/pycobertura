@@ -25,26 +25,24 @@ _CONDITION_COVERAGE_RE = re.compile(r"^\s*(\d+)%\s*\((\d+)/(\d+)\)\s*$")
 
 
 def parse_source_pattern(pattern: str) -> List[str]:
-    """Validate and tokenize a ``--source`` value into literal segments.
+    """Validate and tokenize a ``--source`` value into segments.
 
-    A leading ``**/`` is allowed (and stripped); no other wildcards are
-    permitted in v1. Pattern must end with ``/``.
+    Each segment is a literal directory name, ``*`` (one segment), or
+    ``**`` (zero or more segments). Leading and trailing ``/`` are
+    cosmetic; backslashes are normalized to forward slashes.
+
+    Raises ``ValueError`` for in-segment wildcards (``*name``, ``lib*``),
+    empty segments (``a//b``), an empty pattern, or a pattern that
+    reduces to a single ``**`` (which would match everything).
     """
-    if not pattern.endswith("/"):
-        raise ValueError(
-            f"--source pattern must end with '/': {pattern!r}"
-        )
-
-    body = pattern[:-1]
-    if body.startswith("**/"):
-        body = body[len("**/"):]
-    elif body == "**":
-        raise ValueError(
-            f"--source pattern is empty after stripping leading '**/': {pattern!r}"
-        )
+    body = pattern.replace("\\", "/")
+    if body.startswith("/"):
+        body = body[1:]
+    if body.endswith("/"):
+        body = body[:-1]
 
     if not body:
-        raise ValueError(f"--source pattern has no literal segments: {pattern!r}")
+        raise ValueError(f"--source pattern is empty: {pattern!r}")
 
     segments = body.split("/")
     for seg in segments:
@@ -52,11 +50,18 @@ def parse_source_pattern(pattern: str) -> List[str]:
             raise ValueError(
                 f"--source pattern has empty segments: {pattern!r}"
             )
+        if seg in ("*", "**"):
+            continue
         if "*" in seg:
             raise ValueError(
-                f"--source pattern uses unsupported wildcard in {seg!r} "
-                f"(only a leading '**/' is supported in v1): {pattern!r}"
+                f"--source pattern uses an in-segment wildcard in {seg!r}; "
+                f"only whole-segment '*' and '**' are supported: {pattern!r}"
             )
+
+    if segments == ["**"]:
+        raise ValueError(
+            f"--source pattern '**' matches everything: {pattern!r}"
+        )
 
     return segments
 
@@ -67,24 +72,54 @@ def canonicalize_filename(
     """Normalize separators and apply source remapping to ``filename``.
 
     ``patterns`` is the list of segment-lists produced by
-    :func:`parse_source_pattern`. The first pattern (in declaration order)
-    that matches at the leftmost directory boundary wins; the canonical name is
-    the suffix starting at the match. If no pattern matches, the filename is
-    returned with backslashes normalized to forward slashes.
+    :func:`parse_source_pattern`. Each pattern is matched anchored at the
+    first segment (after a single leading ``/`` is stripped for matching).
+    ``*`` matches one segment; ``**`` matches zero or more, leftmost.
+    The first pattern that matches wins; the canonical name is the
+    remaining segments joined by ``/``. If no pattern matches, the
+    filename is returned with backslashes normalized to forward slashes
+    only.
     """
     norm = filename.replace("\\", "/")
     if not patterns:
         return norm
 
-    segments = norm.split("/")
+    work = norm[1:] if norm.startswith("/") else norm
+    segments = work.split("/")
     for pattern_segs in patterns:
-        plen = len(pattern_segs)
-        if plen == 0:
+        if not pattern_segs:
             continue
-        for start in range(len(segments) - plen + 1):
-            if segments[start:start + plen] == list(pattern_segs):
-                return "/".join(segments[start:])
+        rest = _match_prefix(segments, list(pattern_segs))
+        if rest is not None:
+            return "/".join(rest)
     return norm
+
+
+def _match_prefix(
+    segments: List[str], pattern: List[str]
+) -> "List[str] | None":
+    """Match ``pattern`` anchored at the start of ``segments``.
+
+    Returns the remaining segments after the matched prefix, or ``None``
+    if no match. ``**`` chooses the leftmost match (fewest consumed
+    segments such that the rest of the pattern still matches).
+    """
+    if not pattern:
+        return segments
+    head = pattern[0]
+    rest = pattern[1:]
+    if head == "**":
+        # Try consuming 0, 1, 2, ... segments — leftmost match.
+        for k in range(0, len(segments) + 1):
+            tail = _match_prefix(segments[k:], rest)
+            if tail is not None:
+                return tail
+        return None
+    if not segments:
+        return None
+    if head == "*" or head == segments[0]:
+        return _match_prefix(segments[1:], rest)
+    return None
 
 
 def merge_reports(
