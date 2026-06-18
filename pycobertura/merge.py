@@ -15,6 +15,8 @@ from typing import List, Sequence, Tuple
 
 import lxml.etree as ET
 
+from pycobertura.utils import get_line_status
+
 try:
     from importlib.metadata import version as _pkg_version
 except ImportError:  # pragma: no cover
@@ -312,7 +314,7 @@ def _emit_merged_lines(
         merged = _merge_line_elements(n, line_elems)
         parent.append(merged)
         total += 1
-        if _line_is_hit(merged):
+        if get_line_status(merged) == "hit":
             hits_count += 1
         cc = merged.get("condition-coverage")
         if cc:
@@ -366,16 +368,6 @@ def _merge_line_elements(
         new_line.append(copy.deepcopy(conditions))
 
     return new_line
-
-
-def _line_is_hit(line_elem: ET._Element) -> bool:
-    cc = line_elem.get("condition-coverage")
-    if cc:
-        return cc.lstrip().startswith("100%")
-    try:
-        return int(line_elem.get("hits", "0") or "0") > 0
-    except ValueError:
-        return False
 
 
 def _parse_condition_coverage(cc: str) -> "Tuple[int, int] | None":
