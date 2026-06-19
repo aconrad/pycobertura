@@ -127,7 +127,7 @@ def merge_reports(
 
     is_ignored = make_filename_ignore_matcher(ignore_regex) if ignore_regex else None
 
-    sources_seen: Dict[str, None] = {}
+    sources_seen: Dict[str, None] = {}  # stdlib OrderedSet
     # packages_data: package_name -> dict[(class_name, canonical_filename) -> list[<class>]]
     packages_data: Dict[str, Dict[Tuple[str, str], List[ET._Element]]] = {}
 
