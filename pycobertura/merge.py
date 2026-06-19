@@ -186,11 +186,10 @@ def merge_reports(
         pkg_hits = 0
         pkg_branches = 0
         pkg_branch_hits = 0
-        pkg_complexity = None
 
         for (class_name, canonical_filename), versions in classes_map.items():
-            cls_elem, c_lines, c_hits, c_branches, c_branch_hits, c_complexity = (
-                _merge_class(class_name, canonical_filename, versions)
+            cls_elem, c_lines, c_hits, c_branches, c_branch_hits = _merge_class(
+                class_name, canonical_filename, versions
             )
             classes_elem.append(cls_elem)
 
@@ -198,16 +197,9 @@ def merge_reports(
             pkg_hits += c_hits
             pkg_branches += c_branches
             pkg_branch_hits += c_branch_hits
-            if c_complexity is not None:
-                pkg_complexity = (
-                    c_complexity if pkg_complexity is None
-                    else max(pkg_complexity, c_complexity)
-                )
 
         pkg_elem.set("line-rate", _rate_str(pkg_hits, pkg_lines))
         pkg_elem.set("branch-rate", _rate_str(pkg_branch_hits, pkg_branches))
-        if pkg_complexity is not None:
-            pkg_elem.set("complexity", _format_float(pkg_complexity))
 
         total_lines += pkg_lines
         total_hits += pkg_hits
@@ -228,7 +220,7 @@ def _merge_class(
     class_name: str,
     canonical_filename: str,
     versions: Sequence[ET._Element],
-) -> Tuple[ET._Element, int, int, int, int, "float | None"]:
+) -> Tuple[ET._Element, int, int, int, int]:
     cls_elem = ET.Element("class")
     cls_elem.set("name", class_name)
     cls_elem.set("filename", canonical_filename)
@@ -283,6 +275,12 @@ def _merge_class(
     cls_elem.set("line-rate", _rate_str(c_hits, c_total))
     cls_elem.set("branch-rate", _rate_str(c_branch_hits, c_branches))
 
+    # Complexity is a property of the source, not the coverage run, so the same
+    # class should carry the same value across inputs; max guards against drift
+    # (e.g. conditional compilation). It is kept at the class level only: the
+    # Cobertura format uses average complexity at the package/root level, which
+    # cannot be faithfully recomputed from merged class values, so aggregate
+    # complexity is deliberately not emitted rather than invented.
     complexity = None
     for v in versions:
         c = v.get("complexity")
@@ -296,7 +294,7 @@ def _merge_class(
     if complexity is not None:
         cls_elem.set("complexity", _format_float(complexity))
 
-    return cls_elem, c_total, c_hits, c_branches, c_branch_hits, complexity
+    return cls_elem, c_total, c_hits, c_branches, c_branch_hits
 
 
 def _emit_merged_lines(

@@ -391,10 +391,11 @@ start of a path. Use '**/' to match anywhere; '*' matches a single path
 segment.
 
 Limitations:
-- Merged branch coverage is the maximum across reports, so if different branches
-  are coveraged in different reports, the merged report may not capture that.
-  This is a limitation of the Cobertura XML format, which stores only the
-  fraction of branched covered, not which ones.
+- Cobertura XML records only the fraction of branches covered at each line
+  (e.g. 1/2), not which specific branches. When reports cover different
+  branches of the same line, the merged report keeps a single entry (largest
+  denominator, then largest numerator) rather than unioning the covered
+  branches, so it may understate the true combined branch coverage.
 
 EXAMPLES
 

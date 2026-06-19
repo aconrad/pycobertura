@@ -35,8 +35,12 @@ Output is always Cobertura XML.
 
 Exit codes:
 - `0` — merge succeeded.
-- `1` (`ExitCodes.EXCEPTION`) — merge failed (input parse error,
-  malformed `--source`).
+- `1` (`ExitCodes.EXCEPTION`) — merge failed at runtime (input file
+  could not be read or parsed). Raised as a `ClickException`.
+- `2` — malformed argument value, e.g. a `--source` pattern that fails
+  to parse. Raised as a Click `BadParameter`/usage error, consistent with
+  how `--format` (`click.Choice`) and `--fail-threshold` (`click.IntRange`)
+  reject invalid values elsewhere in the CLI.
 
 ## 3. Merge semantics
 
@@ -103,8 +107,22 @@ for that superset of branches).
 ### 3.5 Aggregates
 
 `line-rate`, `branch-rate` are recomputed from totals at every level
-(class, package, root). `complexity` is recomputed as the maximum across
-inputs (no canonical aggregation rule exists).
+(class, package, root).
+
+`complexity` is carried at the **class level only**, taken as the maximum
+across inputs for that class. Complexity is a property of the source, not
+the coverage run, so the same class should report the same value in every
+input; the max is a tiebreaker against drift (e.g. conditional compilation
+changing the code). It is *not* emitted on `<package>` or `<coverage>`:
+the Cobertura format defines aggregate complexity as the *average* CCN over
+the contained methods/classes (e.g. a package `complexity="3.25"`), and that
+average cannot be faithfully recomputed from merged class-level values without
+the per-method counts the merge discards. Inventing a max- or sum-based number
+there would not match the format's semantics, so aggregate complexity is
+omitted rather than fabricated. This is permitted: although `coverage-04.dtd`
+nominally marks `complexity` as required, real emitters routinely omit it
+(coverage.py emits none; the Java Cobertura tool omits it on the root), and
+pycobertura does not validate against the DTD.
 
 The root `<coverage>` element also carries `lines-valid`, `lines-covered`,
 `branches-valid`, `branches-covered` attributes derived from the merged
