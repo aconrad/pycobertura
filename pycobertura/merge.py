@@ -1,17 +1,7 @@
-"""Merge multiple Cobertura XML reports into one.
-
-The public entry point is :func:`merge_reports`, which takes a sequence of
-parsed lxml roots and returns a freshly-built merged root. Inputs are treated
-as read-only and never mutated.
-"""
-
-from __future__ import annotations
-
 import copy
 import re
 import time
-from collections import OrderedDict
-from typing import List, Sequence, Tuple
+from typing import Dict, List, Sequence, Tuple, Union
 
 import lxml.etree as ET
 
@@ -27,15 +17,15 @@ _CONDITION_COVERAGE_RE = re.compile(r"^\s*(\d+)%\s*\((\d+)/(\d+)\)\s*$")
 
 
 def parse_source_pattern(pattern: str) -> List[str]:
-    """Validate and tokenize a ``--source`` value into segments.
+    """Validate and tokenize a `--source` value into segments.
 
-    Each segment is a literal directory name, ``*`` (one segment), or
-    ``**`` (zero or more segments). Leading and trailing ``/`` are
+    Each segment is a literal directory name, `*` (one segment), or
+    `**` (zero or more segments). Leading and trailing `/` are
     cosmetic; backslashes are normalized to forward slashes.
 
-    Raises ``ValueError`` for in-segment wildcards (``*name``, ``lib*``),
-    empty segments (``a//b``), an empty pattern, or a pattern that
-    reduces to a single ``**`` (which would match everything).
+    Raises `ValueError` for in-segment wildcards (`*name`, `lib*`),
+    empty segments (`a//b`), an empty pattern, or a pattern that
+    reduces to a single `**` (which would match everything).
     """
     body = pattern.replace("\\", "/")
     if body.startswith("/"):
@@ -49,9 +39,7 @@ def parse_source_pattern(pattern: str) -> List[str]:
     segments = body.split("/")
     for seg in segments:
         if not seg:
-            raise ValueError(
-                f"--source pattern has empty segments: {pattern!r}"
-            )
+            raise ValueError(f"--source pattern has empty segments: {pattern!r}")
         if seg in ("*", "**"):
             continue
         if "*" in seg:
@@ -61,24 +49,20 @@ def parse_source_pattern(pattern: str) -> List[str]:
             )
 
     if segments == ["**"]:
-        raise ValueError(
-            f"--source pattern '**' matches everything: {pattern!r}"
-        )
+        raise ValueError(f"--source pattern '**' matches everything: {pattern!r}")
 
     return segments
 
 
-def canonicalize_filename(
-    filename: str, patterns: Sequence[Sequence[str]]
-) -> str:
-    """Normalize separators and apply source remapping to ``filename``.
+def canonicalize_filename(filename: str, patterns: Sequence[Sequence[str]]) -> str:
+    """Normalize separators and apply source remapping to `filename`.
 
-    ``patterns`` is the list of segment-lists produced by
-    :func:`parse_source_pattern`. Each pattern is matched anchored at the
-    first segment (after a single leading ``/`` is stripped for matching).
-    ``*`` matches one segment; ``**`` matches zero or more, leftmost.
+    `patterns` is the list of segment-lists produced by
+    `parse_source_pattern`. Each pattern is matched anchored at the
+    first segment (after a single leading `/` is stripped for matching).
+    `*` matches one segment; `**` matches zero or more, leftmost.
     The first pattern that matches wins; the canonical name is the
-    remaining segments joined by ``/``. If no pattern matches, the
+    remaining segments joined by `/`. If no pattern matches, the
     filename is returned with backslashes normalized to forward slashes
     only.
     """
@@ -97,13 +81,11 @@ def canonicalize_filename(
     return norm
 
 
-def _match_prefix(
-    segments: List[str], pattern: List[str]
-) -> "List[str] | None":
-    """Match ``pattern`` anchored at the start of ``segments``.
+def _match_prefix(segments: List[str], pattern: List[str]) -> Union[List[str], None]:
+    """Match `pattern` anchored at the start of `segments`.
 
-    Returns the remaining segments after the matched prefix, or ``None``
-    if no match. ``**`` chooses the leftmost match (fewest consumed
+    Returns the remaining segments after the matched prefix, or `None`
+    if no match. `**` chooses the leftmost match (fewest consumed
     segments such that the rest of the pattern still matches).
     """
     if not pattern:
@@ -128,16 +110,16 @@ def merge_reports(
     xml_roots: Sequence[ET._Element],
     sources: Sequence[Sequence[str]] = (),
 ) -> ET._Element:
-    """Merge a sequence of Cobertura ``<coverage>`` roots into one fresh root.
+    """Merge a sequence of Cobertura `<coverage>` roots into one fresh root.
 
     Inputs are treated as read-only.
     """
     if not xml_roots:
         raise ValueError("merge_reports requires at least one input root")
 
-    sources_seen: "OrderedDict[str, None]" = OrderedDict()
-    # packages_data: package_name -> OrderedDict[(class_name, canonical_filename) -> list[<class>]]
-    packages_data: "OrderedDict[str, OrderedDict[Tuple[str, str], List[ET._Element]]]" = OrderedDict()
+    sources_seen: Dict[str, None] = {}
+    # packages_data: package_name -> dict[(class_name, canonical_filename) -> list[<class>]]
+    packages_data: Dict[str, Dict[Tuple[str, str], List[ET._Element]]] = {}
 
     for root in xml_roots:
         for src in root.iterfind("./sources/source"):
@@ -147,7 +129,7 @@ def merge_reports(
 
         for pkg in root.iterfind("./packages/package"):
             pkg_name = pkg.get("name", "") or ""
-            pkg_classes = packages_data.setdefault(pkg_name, OrderedDict())
+            pkg_classes = packages_data.setdefault(pkg_name, {})
             for cls in pkg.iterfind("./classes/class"):
                 class_name = cls.get("name", "") or ""
                 filename = cls.get("filename", "") or ""
@@ -160,8 +142,7 @@ def merge_reports(
     new_root.set("version", _pycobertura_version())
     new_root.append(
         ET.Comment(
-            " Generated by pycobertura merge: "
-            "https://github.com/aconrad/pycobertura "
+            " Generated by pycobertura merge: https://github.com/aconrad/pycobertura "
         )
     )
 
@@ -226,14 +207,14 @@ def _merge_class(
     cls_elem.set("filename", canonical_filename)
 
     # Group method line-elements by (name, signature) -> dict[line_number -> list[<line>]]
-    methods_data: "OrderedDict[Tuple[str, str], OrderedDict[int, List[ET._Element]]]" = OrderedDict()
+    methods_data: Dict[Tuple[str, str], Dict[int, List[ET._Element]]] = {}
     # Class-level lines (direct ./lines/line on <class>): line_number -> list[<line>]
-    class_lines: "OrderedDict[int, List[ET._Element]]" = OrderedDict()
+    class_lines: Dict[int, List[ET._Element]] = {}
 
     for v in versions:
         for m in v.iterfind("./methods/method"):
             key = (m.get("name", "") or "", m.get("signature", "") or "")
-            method_lines = methods_data.setdefault(key, OrderedDict())
+            method_lines = methods_data.setdefault(key, {})
             for line in m.iterfind("./lines/line"):
                 n = int(line.get("number"))
                 method_lines.setdefault(n, []).append(line)
@@ -264,7 +245,7 @@ def _merge_class(
         )
     else:
         # Build from union of merged method lines.
-        union: "OrderedDict[int, List[ET._Element]]" = OrderedDict()
+        union: Dict[int, List[ET._Element]] = {}
         for lines_by_number in methods_data.values():
             for n, line_elems in lines_by_number.items():
                 union.setdefault(n, []).extend(line_elems)
@@ -298,10 +279,10 @@ def _merge_class(
 
 
 def _emit_merged_lines(
-    lines_by_number: "OrderedDict[int, List[ET._Element]]",
+    lines_by_number: Dict[int, List[ET._Element]],
     parent: ET._Element,
 ) -> Tuple[int, int, int, int]:
-    """Append merged <line> children to ``parent``. Returns (total, hits, branches, branch_hits)."""
+    """Append merged <line> children to `parent`. Returns (total, hits, branches, branch_hits)."""
     total = 0
     hits_count = 0
     branches = 0
@@ -368,7 +349,7 @@ def _merge_line_elements(
     return new_line
 
 
-def _parse_condition_coverage(cc: str) -> "Tuple[int, int] | None":
+def _parse_condition_coverage(cc: str) -> Union[Tuple[int, int], None]:
     m = _CONDITION_COVERAGE_RE.match(cc)
     if not m:
         return None
@@ -383,8 +364,7 @@ def _rate_str(numerator: int, denominator: int) -> str:
 
 def _format_float(value: float) -> str:
     # Match the formatting style of typical Cobertura output (e.g. "0.875").
-    s = f"{value:.6g}"
-    return s
+    return f"{value:.6g}"
 
 
 def _pycobertura_version() -> str:

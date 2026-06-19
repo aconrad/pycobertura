@@ -458,7 +458,7 @@ def merge(cobertura_files, ignore_regex, sources, output):
 
 def _drop_ignored_classes(root, ignore_regex):
     """Remove <class> elements whose filename matches ignore_regex from a parsed tree."""
-    classes = root.xpath("./packages/package/classes/class")
+    classes = list(root.iterfind("./packages/package/classes/class"))
     filenames = [cls.get("filename", "") for cls in classes]
     keep = set(get_filenames_that_do_not_match_regex(filenames, ignore_regex))
     for cls in classes:

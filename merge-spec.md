@@ -236,7 +236,7 @@ the same discipline:
 ### 5.1 Public API of `pycobertura.merge`
 
 ```python
-def parse_source_pattern(pattern: str) -> list[str]:
+def parse_source_pattern(pattern: str) -> List[str]:
     """Validate and tokenize a --source value into segments.
 
     Each segment is a literal directory name, '*' (one segment), or '**'
