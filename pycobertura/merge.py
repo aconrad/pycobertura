@@ -5,7 +5,11 @@ from typing import Dict, List, Sequence, Tuple, Union
 
 import lxml.etree as ET
 
-from pycobertura.utils import get_line_status
+from pycobertura.utils import (
+    calculate_line_rate,
+    get_line_status,
+    make_filename_ignore_matcher,
+)
 
 try:
     from importlib.metadata import version as _pkg_version
@@ -109,13 +113,19 @@ def _match_prefix(segments: List[str], pattern: List[str]) -> Union[List[str], N
 def merge_reports(
     xml_roots: Sequence[ET._Element],
     sources: Sequence[Sequence[str]] = (),
+    ignore_regex: str = None,
 ) -> ET._Element:
     """Merge a sequence of Cobertura `<coverage>` roots into one fresh root.
 
-    Inputs are treated as read-only.
+    Inputs are treated as read-only. If `ignore_regex` is given, any
+    `<class>` whose (pre-canonicalization) `filename` matches it is dropped
+    from every input before merging; the value is interpreted exactly as in
+    the rest of the CLI (a regex, or a path to a file of `fnmatch` patterns).
     """
     if not xml_roots:
         raise ValueError("merge_reports requires at least one input root")
+
+    is_ignored = make_filename_ignore_matcher(ignore_regex) if ignore_regex else None
 
     sources_seen: Dict[str, None] = {}
     # packages_data: package_name -> dict[(class_name, canonical_filename) -> list[<class>]]
@@ -131,8 +141,10 @@ def merge_reports(
             pkg_name = pkg.get("name", "") or ""
             pkg_classes = packages_data.setdefault(pkg_name, {})
             for cls in pkg.iterfind("./classes/class"):
-                class_name = cls.get("name", "") or ""
                 filename = cls.get("filename", "") or ""
+                if is_ignored is not None and is_ignored(filename):
+                    continue
+                class_name = cls.get("name", "") or ""
                 canonical = canonicalize_filename(filename, sources)
                 key = (class_name, canonical)
                 pkg_classes.setdefault(key, []).append(cls)
@@ -357,9 +369,8 @@ def _parse_condition_coverage(cc: str) -> Union[Tuple[int, int], None]:
 
 
 def _rate_str(numerator: int, denominator: int) -> str:
-    if denominator == 0:
-        return "0"
-    return _format_float(numerator / denominator)
+    # numerator is the covered count; calculate_line_rate takes total and misses.
+    return _format_float(calculate_line_rate(denominator, denominator - numerator))
 
 
 def _format_float(value: float) -> str:

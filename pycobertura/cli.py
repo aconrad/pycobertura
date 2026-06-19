@@ -25,7 +25,6 @@ from pycobertura.reporters import (
 )
 from pycobertura.utils import (
     get_dir_from_file_path,
-    get_filenames_that_do_not_match_regex,
 )
 
 pycobertura = click.Group()
@@ -439,11 +438,9 @@ def merge(cobertura_files, ignore_regex, sources, output):
             root = ET.parse(path).getroot()
         except (ET.XMLSyntaxError, OSError) as e:
             raise click.ClickException(f"Failed to read {path}: {e}")
-        if ignore_regex:
-            _drop_ignored_classes(root, ignore_regex)
         roots.append(root)
 
-    merged = merge_reports(roots, sources=sources)
+    merged = merge_reports(roots, sources=sources, ignore_regex=ignore_regex)
 
     report = ET.tostring(
         merged,
@@ -454,13 +451,3 @@ def merge(cobertura_files, ignore_regex, sources, output):
 
     isatty = True if output is None else output.isatty()
     click.echo(report, file=output, nl=isatty)
-
-
-def _drop_ignored_classes(root, ignore_regex):
-    """Remove <class> elements whose filename matches ignore_regex from a parsed tree."""
-    classes = list(root.iterfind("./packages/package/classes/class"))
-    filenames = [cls.get("filename", "") for cls in classes]
-    keep = set(get_filenames_that_do_not_match_regex(filenames, ignore_regex))
-    for cls in classes:
-        if cls.get("filename", "") not in keep:
-            cls.getparent().remove(cls)

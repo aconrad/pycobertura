@@ -263,10 +263,13 @@ def canonicalize_filename(
 def merge_reports(
     xml_roots: Sequence[lxml.etree._Element],
     sources: Sequence[Sequence[str]] = (),
+    ignore_regex: str = None,
 ) -> lxml.etree._Element:
     """Merge a sequence of Cobertura <coverage> roots into a fresh root.
 
-    Inputs are not mutated. Raises ValueError if xml_roots is empty.
+    Inputs are not mutated. If ignore_regex is given, <class> elements
+    whose (pre-canonicalization) filename matches it are dropped from
+    every input before merging. Raises ValueError if xml_roots is empty.
     """
 ```
 
@@ -275,8 +278,9 @@ def merge_reports(
 The `merge` command is registered on the existing `pycobertura` Click
 group. Each input is parsed via `lxml.etree.parse(...).getroot()`
 directly (no full `Cobertura` instance — wasteful and tied to the read
-API). `--ignore-regex` drops matching `<class>` elements from each
-parsed tree before invoking `merge_reports`. The merged tree is
+API). `--ignore-regex` is passed straight through to `merge_reports`,
+which skips matching `<class>` elements as it walks each input (no
+mutation of the parsed trees). The merged tree is
 serialized via `lxml.etree.tostring(..., xml_declaration=True,
 encoding="UTF-8", pretty_print=True)` and emitted via
 `click.echo(..., file=output)` (same idiom as `show`).
