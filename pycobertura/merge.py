@@ -128,7 +128,8 @@ def merge_reports(
     is_ignored = make_filename_ignore_matcher(ignore_regex) if ignore_regex else None
 
     sources_seen: Dict[str, None] = {}  # stdlib OrderedSet
-    # packages_data: package_name -> dict[(class_name, canonical_filename) -> list[<class>]]
+    # packages_data: package_name ->
+    #     dict[(class_name, canonical_filename) -> list[<class>]]
     packages_data: Dict[str, Dict[Tuple[str, str], List[ET._Element]]] = {}
 
     for root in xml_roots:
@@ -218,7 +219,8 @@ def _merge_class(
     cls_elem.set("name", class_name)
     cls_elem.set("filename", canonical_filename)
 
-    # Group method line-elements by (name, signature) -> dict[line_number -> list[<line>]]
+    # Group method line-elements by (name, signature) ->
+    #     dict[line_number -> list[<line>]]
     methods_data: Dict[Tuple[str, str], Dict[int, List[ET._Element]]] = {}
     # Class-level lines (direct ./lines/line on <class>): line_number -> list[<line>]
     class_lines: Dict[int, List[ET._Element]] = {}
@@ -248,8 +250,9 @@ def _merge_class(
         m_elem.set("branch-rate", _rate_str(m_branch_hits, m_branches))
 
     # Class-level <lines>: merge from inputs' direct ./lines/line.
-    # For inputs that store data only in methods (class-level <lines> is empty or absent),
-    # fall back to the union of merged method lines so the class-level block is populated.
+    # For inputs that store data only in methods (class-level <lines> is empty
+    # or absent), fall back to the union of merged method lines so the
+    # class-level block is populated.
     cls_lines_elem = ET.SubElement(cls_elem, "lines")
     if class_lines:
         c_total, c_hits, c_branches, c_branch_hits = _emit_merged_lines(
@@ -294,7 +297,10 @@ def _emit_merged_lines(
     lines_by_number: Dict[int, List[ET._Element]],
     parent: ET._Element,
 ) -> Tuple[int, int, int, int]:
-    """Append merged <line> children to `parent`. Returns (total, hits, branches, branch_hits)."""
+    """Append merged <line> children to `parent`.
+
+    Returns (total, hits, branches, branch_hits).
+    """
     total = 0
     hits_count = 0
     branches = 0
