@@ -1,0 +1,19 @@
+<?xml version="1.0" ?>
+<coverage line-rate="1.0" branch-rate="0" timestamp="1700000000000" version="coverage.py-7.4">
+	<sources>
+		<source>/home/runner/work/repo</source>
+	</sources>
+	<packages>
+		<package name="app" line-rate="1.0" branch-rate="0" complexity="0">
+			<classes>
+				<class name="main" filename="/home/runner/work/repo/src/main.py" line-rate="1.0" branch-rate="0" complexity="0">
+					<methods/>
+					<lines>
+						<line number="1" hits="2" branch="false"/>
+						<line number="2" hits="2" branch="false"/>
+					</lines>
+				</class>
+			</classes>
+		</package>
+	</packages>
+</coverage>

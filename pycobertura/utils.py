@@ -268,21 +268,29 @@ def get_non_empty_non_commented_lines_from_file_in_ascii(file_path, comment_char
         return [res for res in result if res != ""]
 
 
-def get_filenames_that_do_not_match_regex(
-    filenames, regex_param, comment_character="#"
-):
+def make_filename_ignore_matcher(regex_param, comment_character="#"):
+    """Return a predicate that is True for filenames that should be ignored.
+
+    `regex_param` is either a path to a file of `fnmatch` patterns (one per
+    line, `#` comments) or a regular expression matched against the start of
+    each filename. The matcher is built once and can then be applied per file.
+    """
     if os.path.isfile(regex_param):
         ignore_patterns = get_non_empty_non_commented_lines_from_file_in_ascii(
             regex_param, comment_character
         )
-        remove_filenames = [
-            filename
-            for igp in ignore_patterns
-            for filename in fnmatch.filter(filenames, igp)
-        ]
-    else:
-        remove_filenames = list(filter(re.compile(regex_param).match, filenames))
-    return [fname for fname in filenames if fname not in remove_filenames]
+        return lambda filename: any(
+            fnmatch.fnmatch(filename, igp) for igp in ignore_patterns
+        )
+    pattern = re.compile(regex_param)
+    return lambda filename: pattern.match(filename) is not None
+
+
+def get_filenames_that_do_not_match_regex(
+    filenames, regex_param, comment_character="#"
+):
+    ignore = make_filename_ignore_matcher(regex_param, comment_character)
+    return [fname for fname in filenames if not ignore(fname)]
 
 
 def get_line_status(line):

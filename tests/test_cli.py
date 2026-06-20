@@ -1255,3 +1255,148 @@ def test_diff__format_yaml__with_ignore_regex():
 
     # Verify total is present
     assert 'Filename: TOTAL' in result.output
+
+
+# ---- merge command ----
+
+
+def test_merge__stdout_output():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(
+        merge,
+        ['tests/merge-rust.xml', 'tests/merge-python.xml'],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    # Output is XML; check it parses and contains expected files.
+    import lxml.etree as ET
+    root = ET.fromstring(result.output.encode("utf-8") if isinstance(result.output, str) else result.output)
+    files = sorted(c.get("filename") for c in root.xpath(".//class"))
+    assert files == sorted(["src/lib.rs", "src/parser.rs", "app/main.py", "app/util.py"])
+
+
+def test_merge__output_to_file(tmp_path):
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    out = tmp_path / "merged.xml"
+    result = runner.invoke(
+        merge,
+        ['tests/merge-rust.xml', 'tests/merge-python.xml', '-o', str(out)],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert out.exists()
+    import lxml.etree as ET
+    root = ET.parse(str(out)).getroot()
+    assert root.tag == "coverage"
+
+
+def test_merge__single_input_roundtrip():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(
+        merge,
+        ['tests/merge-overlap-a.xml'],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+
+
+def test_merge__requires_at_least_one_input():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(merge, [], catch_exceptions=False)
+    assert result.exit_code != 0
+
+
+def test_merge__source_unifies_cross_os_paths():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(
+        merge,
+        [
+            'tests/merge-linux.xml',
+            'tests/merge-windows.xml',
+            '--source', '/home/runner/work/repo/',
+            '--source', 'C:/Users/runner/work/repo/',
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    import lxml.etree as ET
+    root = ET.fromstring(result.output.encode("utf-8") if isinstance(result.output, str) else result.output)
+    files = sorted(c.get("filename") for c in root.xpath(".//class"))
+    assert files == ["src/main.py"]
+
+
+def test_merge__source_rejects_in_segment_wildcard():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(
+        merge,
+        ['tests/merge-rust.xml', '--source', 'src/*name/'],
+        catch_exceptions=False,
+    )
+    assert result.exit_code != 0
+    assert "in-segment wildcard" in result.output
+
+
+def test_merge__source_rejects_lone_double_star():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(
+        merge,
+        ['tests/merge-rust.xml', '--source', '**/'],
+        catch_exceptions=False,
+    )
+    assert result.exit_code != 0
+    assert "matches everything" in result.output
+
+
+def test_merge__branch_denominator_mismatch_succeeds():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(
+        merge,
+        [
+            'tests/merge-branch-conflict-a.xml',  # 1/2
+            'tests/merge-branch-conflict-b.xml',  # 1/3
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    import lxml.etree as ET
+    root = ET.fromstring(result.output.encode("utf-8") if isinstance(result.output, str) else result.output)
+    line = root.xpath(".//class[@filename='app/main.py']/lines/line[@number='10']")[0]
+    # Largest denominator wins: 1/3 from the second input.
+    assert line.get("condition-coverage") == "33% (1/3)"
+
+
+def test_merge__ignore_regex_drops_files_pre_merge():
+    from pycobertura.cli import merge
+
+    runner = CliRunner()
+    result = runner.invoke(
+        merge,
+        [
+            'tests/merge-rust.xml',
+            'tests/merge-python.xml',
+            '--ignore-regex', r'.*\.rs$',
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    import lxml.etree as ET
+    root = ET.fromstring(result.output.encode("utf-8") if isinstance(result.output, str) else result.output)
+    files = sorted(c.get("filename") for c in root.xpath(".//class"))
+    assert all(not f.endswith(".rs") for f in files)
+    assert "app/main.py" in files
