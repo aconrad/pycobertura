@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Raise `Cobertura.MissingFileSystem` instead of `AttributeError` when diffing
+  reports without source files.
 * Add `--sort-by-uncovered-lines` to sort output, so the file with the most missing lines is at the
   top. Thanks @guettli
 * Fix: JSON and YAML output when using `--ignore-regex` in `show` command. Thanks @OidaTiftla

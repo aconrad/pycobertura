@@ -212,6 +212,12 @@ The following exceptions occurred while attempting to parse the report:
             f"content of the file."
         )
 
+    def _filesystem_has_file(self, filename):
+        if self.filesystem is None:
+            self._raise_MissingFileSystem(filename)
+
+        return self.filesystem.has_file(filename)
+
     @memoize
     def file_source(self, filename):
         """
@@ -437,7 +443,7 @@ class CoberturaDiff:
 
         """
         nonexistent = True
-        if self.cobertura1.has_file(filename) and self.cobertura1.filesystem.has_file(
+        if self.cobertura1.has_file(filename) and self.cobertura1._filesystem_has_file(
             filename
         ):
             lines1 = self.cobertura1.source_lines(filename)
@@ -447,7 +453,7 @@ class CoberturaDiff:
             lines1 = []
             line_statuses1: Dict[int, LineStatus] = {}
 
-        if self.cobertura2.has_file(filename) and self.cobertura2.filesystem.has_file(
+        if self.cobertura2.has_file(filename) and self.cobertura2._filesystem_has_file(
             filename
         ):
             lines2 = self.cobertura2.source_lines(filename)
