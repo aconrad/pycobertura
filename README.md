@@ -403,9 +403,14 @@ pycobertura/utils.py            12       0  100.00%
 TOTAL                          253       0  100.00%"""
 
 from pycobertura import TextReporterDelta
+from pycobertura.filesystem import filesystem_factory
 
-coverage1 = Cobertura('coverage1.xml')
-coverage2 = Cobertura('coverage2.xml')
+coverage1 = Cobertura(
+    'coverage1.xml', filesystem=filesystem_factory('source1')
+)
+coverage2 = Cobertura(
+    'coverage2.xml', filesystem=filesystem_factory('source2')
+)
 delta = TextReporterDelta(coverage1, coverage2)
 delta.generate() == """\
 Filename          Stmts    Miss    Cover     Missing

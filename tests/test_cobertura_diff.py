@@ -1,4 +1,18 @@
+import pytest
+
 from .utils import make_cobertura
+
+
+@pytest.mark.parametrize("filename", ["dummy/dummy.py", "dummy/dummy3.py"])
+def test_diff_file_source_without_filesystem(filename):
+    from pycobertura.cobertura import Cobertura, CoberturaDiff
+
+    cobertura1 = Cobertura('tests/dummy.source1/coverage.xml')
+    cobertura2 = Cobertura('tests/dummy.source2/coverage.xml')
+    differ = CoberturaDiff(cobertura1, cobertura2)
+
+    with pytest.raises(Cobertura.MissingFileSystem):
+        differ.file_source(filename)
 
 
 def test_diff_class_source():
