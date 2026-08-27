@@ -1255,3 +1255,26 @@ def test_diff__format_yaml__with_ignore_regex():
 
     # Verify total is present
     assert 'Filename: TOTAL' in result.output
+
+
+def test_diff__ignore_regex_applies_to_total():
+    """--ignore-regex must exclude the ignored files from the TOTAL row too."""
+    from pycobertura.cli import diff
+
+    runner = CliRunner()
+    result = runner.invoke(
+        diff,
+        [
+            "tests/dummy.source1/coverage.xml",
+            "tests/dummy.source2/coverage.xml",
+            "--no-source",
+            "--format", "json",
+            "--no-color",
+            "--ignore-regex", ".*",
+        ],
+        catch_exceptions=False,
+    )
+    payload = json.loads(result.output)
+    assert payload["files"] == []
+    assert payload["total"]["Stmts"] == "0"
+    assert payload["total"]["Miss"] == "0"

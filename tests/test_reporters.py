@@ -987,3 +987,41 @@ def test_delta_reporter__single_file_coverage_changed():
             "Cover": "+16.67%"
         }
     }
+
+
+def test_text_report_delta__ignore_regex_applies_to_total():
+    from pycobertura.reporters import TextReporterDelta
+
+    cobertura1 = make_cobertura("tests/dummy.source1/coverage.xml")
+    cobertura2 = make_cobertura("tests/dummy.source2/coverage.xml")
+
+    # every file is ignored, so the TOTAL row must not report any change
+    report_delta = TextReporterDelta(
+        cobertura1, cobertura2, ignore_regex=".*", show_source=False
+    )
+
+    assert report_delta.generate() == """\
+Filename      Stmts    Miss  Cover
+----------  -------  ------  --------
+TOTAL             0       0  +100.00%"""
+
+
+def test_text_report_delta__ignore_regex_excludes_file_from_total():
+    from pycobertura.reporters import TextReporterDelta
+
+    cobertura1 = make_cobertura("tests/dummy.source1/coverage.xml")
+    cobertura2 = make_cobertura("tests/dummy.source2/coverage.xml")
+
+    unfiltered = TextReporterDelta(cobertura1, cobertura2, show_source=False)
+    filtered = TextReporterDelta(
+        cobertura1, cobertura2, ignore_regex="^dummy/dummy3.*", show_source=False
+    )
+
+    # dummy/dummy3.py adds 2 statements, 2 of them missed; ignoring the file
+    # has to remove its contribution from the TOTAL row as well
+    unfiltered_total = unfiltered.get_summary_lines()
+    filtered_total = filtered.get_summary_lines()
+
+    assert unfiltered_total["Stmts"][-1] == "-1"
+    assert filtered_total["Stmts"][-1] == "-3"
+    assert filtered_total["Miss"][-1] != unfiltered_total["Miss"][-1]

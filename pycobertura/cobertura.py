@@ -363,7 +363,7 @@ class CoberturaDiff:
                         return False  # line not covered
         return True
 
-    def _diff_attr(self, attr_name, filename):
+    def _diff_attr(self, attr_name, filename, ignore_regex=None):
         """
         Return the difference between
         `self.cobertura2.<attr_name>(filename)` and
@@ -375,7 +375,7 @@ class CoberturaDiff:
 
         The returned count may be a float.
         """
-        files = [filename] if filename else self.files()
+        files = [filename] if filename else self.files(ignore_regex)
 
         total_count = 0.0
         for filename in files:
@@ -390,19 +390,21 @@ class CoberturaDiff:
 
         return total_count
 
-    def diff_total_statements(self, filename=None):
-        return int(self._diff_attr("total_statements", filename))
+    def diff_total_statements(self, filename=None, ignore_regex=None):
+        return int(self._diff_attr("total_statements", filename, ignore_regex))
 
-    def diff_total_misses(self, filename=None):
-        return int(self._diff_attr("total_misses", filename))
+    def diff_total_misses(self, filename=None, ignore_regex=None):
+        return int(self._diff_attr("total_misses", filename, ignore_regex))
 
-    def diff_total_hits(self, filename=None):
-        return int(self._diff_attr("total_hits", filename))
+    def diff_total_hits(self, filename=None, ignore_regex=None):
+        return int(self._diff_attr("total_hits", filename, ignore_regex))
 
-    def diff_line_rate(self, filename=None):
+    def diff_line_rate(self, filename=None, ignore_regex=None):
         if filename is not None:
             return self._diff_attr("line_rate", filename)
-        return self.cobertura2.line_rate() - self.cobertura1.line_rate()
+        return self.cobertura2.line_rate(
+            ignore_regex=ignore_regex
+        ) - self.cobertura1.line_rate(ignore_regex=ignore_regex)
 
     def diff_missed_lines(
         self, filename: str

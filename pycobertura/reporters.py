@@ -336,13 +336,19 @@ class DeltaReporter:
 
         summary_lines["Filename"].append("TOTAL")
         summary_lines["Stmts"].append(
-            self.format_total_statements(self.differ.diff_total_statements())
+            self.format_total_statements(
+                self.differ.diff_total_statements(ignore_regex=self.ignore_regex)
+            )
         )
         summary_lines["Miss"].append(
-            self.format_total_misses(self.differ.diff_total_misses())
+            self.format_total_misses(
+                self.differ.diff_total_misses(ignore_regex=self.ignore_regex)
+            )
         )
         summary_lines["Cover"].append(
-            self.format_line_rate(self.differ.diff_line_rate())
+            self.format_line_rate(
+                self.differ.diff_line_rate(ignore_regex=self.ignore_regex)
+            )
         )
 
         if self.show_source:
