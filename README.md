@@ -125,6 +125,20 @@ whether lines were covered (green) or not (red).
 pycobertura show --format html --output coverage.html coverage.xml
 ```
 
+By default, the HTML report is self-contained with an embedded stylesheet.
+When publishing reports on servers that block inline CSS (such as Jenkins
+with its default Content Security Policy), use `--external-css` with
+`--format html` and `--output`:
+
+```shell
+pycobertura show --format html --external-css --output coverage.html coverage.xml
+```
+
+This writes `coverage.html` and a companion stylesheet, `coverage.html.css`.
+Publish both files in the same directory so the relative stylesheet link works.
+The flag also works with `pycobertura diff`. Without it, HTML output remains
+self-contained.
+
 To focus on the riskiest files first, the summary can be sorted by the
 number of uncovered lines via the `--sort-by-uncovered-lines` flag:
 

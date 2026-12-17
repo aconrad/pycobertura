@@ -1,3 +1,6 @@
+from pathlib import Path
+from urllib.parse import quote
+
 import click
 
 from pycobertura.cobertura import Cobertura, CoberturaDiff
@@ -60,6 +63,28 @@ def get_exit_code(differ: CoberturaDiff, source):
         return ExitCodes.OK
 
 
+def get_stylesheet_path(external_css, format, output):
+    if not external_css:
+        return None
+    if format != "html":
+        raise click.UsageError("--external-css requires --format html.")
+    output_name = getattr(output, "name", None)
+    if not isinstance(output_name, str) or output_name in ("-", "<stdout>"):
+        raise click.UsageError("--external-css requires --output <file>.")
+    return Path(output_name + ".css")
+
+
+def generate_html_with_external_css(reporter, stylesheet_path):
+    report = reporter.generate(stylesheet_href=quote(stylesheet_path.name, safe=""))
+    try:
+        stylesheet_path.write_text(reporter.generate_stylesheet(), encoding="utf-8")
+    except OSError as exc:
+        raise click.ClickException(
+            f"Could not write stylesheet {stylesheet_path}: {exc}"
+        ) from exc
+    return report
+
+
 @pycobertura.command()
 @click.argument("cobertura_file")
 @click.option(
@@ -93,6 +118,11 @@ def get_exit_code(differ: CoberturaDiff, source):
     default="not covered",
     type=str,
     help="annotation message for github annotation format",
+)
+@click.option(
+    "--external-css",
+    is_flag=True,
+    help="Write HTML styles to a companion <output>.css file. Requires --output.",
 )
 @click.option(
     "-o",
@@ -135,6 +165,7 @@ def show(
     format,
     delimiter,
     output,
+    external_css,
     source,
     source_prefix,
     sort_by_uncovered_lines,
@@ -144,6 +175,8 @@ def show(
     fail_threshold,
 ):
     """show coverage summary of a Cobertura report"""
+
+    stylesheet_path = get_stylesheet_path(external_css, format, output)
 
     if not source:
         source = get_dir_from_file_path(cobertura_file)
@@ -165,6 +198,8 @@ def show(
             annotation_title=annotation_title,
             annotation_message=annotation_message,
         )
+    elif stylesheet_path is not None:
+        report = generate_html_with_external_css(reporter, stylesheet_path)
     else:
         report = reporter.generate()
 
@@ -226,6 +261,11 @@ directories (or zip archives). If the source is not available at all, pass
 )
 @click.option(
     "-f", "--format", default="text", type=click.Choice(list(delta_reporters))
+)
+@click.option(
+    "--external-css",
+    is_flag=True,
+    help="Write HTML styles to a companion <output>.css file. Requires --output.",
 )
 @click.option(
     "-o",
@@ -298,6 +338,7 @@ def diff(
     color,
     format,
     output,
+    external_css,
     source1,
     source2,
     source_prefix1,
@@ -308,6 +349,8 @@ def diff(
     annotation_message,
 ):
     """compare coverage of two Cobertura reports"""
+
+    stylesheet_path = get_stylesheet_path(external_css, format, output)
     # Assume that the source is located in the same directory as the provided
     # coverage files if no source directories are provided.
     if not source1:
@@ -341,6 +384,8 @@ def diff(
             annotation_message=annotation_message,
             annotation_title=annotation_title,
         )
+    elif stylesheet_path is not None:
+        report = generate_html_with_external_css(reporter, stylesheet_path)
     else:
         report = reporter.generate()
 
