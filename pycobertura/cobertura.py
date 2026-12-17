@@ -212,7 +212,11 @@ The following exceptions occurred while attempting to parse the report:
                 r"\d+(?:\.\d+)?%\s*\(\s*(\d+)\s*/\s*(\d+)\s*\)", condition
             )
             if match:
-                covered, total = map(int, match.groups())
+                try:
+                    covered, total = map(int, match.groups())
+                except ValueError:
+                    # Python may reject pathologically long integer strings.
+                    continue
                 if 0 < covered < total:
                     coverage[lineno] = (covered, total)
         return coverage

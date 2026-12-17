@@ -136,3 +136,19 @@ def test_diff_branch_tooltips_without_source(reports):
         HtmlReporterDelta(before, after, show_source=False).generate()
     )
     assert not document.xpath("//span[@title]")
+
+
+def test_oversized_branch_counts_do_not_abort_html(tmp_path):
+    import sys
+
+    limit = getattr(sys, "get_int_max_str_digits", lambda: 0)()
+    if not limit:
+        pytest.skip("This Python runtime has no integer string conversion limit")
+    condition = "50% (1/" + "9" * (limit + 1) + ")"
+    before = make_report(tmp_path / "before", ["100% (2/2)"], 1)
+    after = make_report(tmp_path / "after", [condition], 1)
+    assert after.partial_branch_coverage("example.py") == {}
+    for reporter in (HtmlReporter(after), HtmlReporterDelta(before, after)):
+        document = html.fromstring(reporter.generate())
+        partial = document.xpath('//span[@class="partial"]')
+        assert partial and all(span.get("title") is None for span in partial)
