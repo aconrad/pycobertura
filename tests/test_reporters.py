@@ -315,7 +315,7 @@ TOTAL                 -1      -4  +31.06%"""
       </td>
       <td class="source">
         <pre><span class="hit">def qualifies_for_discount(quantity, price):
-</span><span class="partial">    if quantity &gt;= 10 or price &lt;= 100:
+</span><span class="partial" title="1 of 2 branches covered">    if quantity &gt;= 10 or price &lt;= 100:
 </span><span class="hit">        print(&#34;You qualify for a discount!&#34;)
 </span><span class="noop">    else:
 </span><span class="miss">        print(&#34;No discount available.&#34;)

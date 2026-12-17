@@ -1,4 +1,5 @@
 import lxml.etree as ET
+import re
 from collections import namedtuple
 from pycobertura.utils import (
     LineStatus,
@@ -190,6 +191,31 @@ The following exceptions occurred while attempting to parse the report:
             output.append((lineno, status))
 
         return output
+
+    def partial_branch_coverage(self, filename) -> Dict[int, Tuple[int, int]]:
+        """
+        Return a mapping of partially covered line numbers to (covered, total)
+        branch counts, when the counts are available in the Cobertura report.
+        """
+        # Use the same line numbers as file_source, including when a report
+        # contains multiple class elements for the same file.
+        lines = {
+            int(line.get("number")): line
+            for line in self._get_lines_by_filename(filename)
+        }
+        coverage = {}
+        for lineno, line in lines.items():
+            if get_line_status(line) != "partial":
+                continue
+            condition = line.get("condition-coverage", "")
+            match = re.fullmatch(
+                r"\d+(?:\.\d+)?%\s*\(\s*(\d+)\s*/\s*(\d+)\s*\)", condition
+            )
+            if match:
+                covered, total = map(int, match.groups())
+                if 0 < covered < total:
+                    coverage[lineno] = (covered, total)
+        return coverage
 
     def missed_lines(self, filename):
         """

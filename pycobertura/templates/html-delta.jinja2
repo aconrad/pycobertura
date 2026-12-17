@@ -22,6 +22,7 @@ table.code td.lineno pre {margin-right: 1rem;}
     </style>
   </head>
   <body>
+{%- from 'macro.source.jinja2' import render_branch_title %}
     <div class="container">
       <table class="u-full-width">
         <thead>
@@ -45,7 +46,7 @@ table.code td.lineno pre {margin-right: 1rem;}
 {%- if show_source and show_missing %}
             <td>
 {%- for missed_line in lines["Missing"][file_index] %}
-            {%- if not loop.first %}, {% endif %}<span class="{{ missed_line | misses_color }}">{{ missed_line[0] }}</span>
+            {%- if not loop.first %}, {% endif %}<span class="{{ missed_line | misses_color }}"{{ render_branch_title(missed_line[1], branch_coverage.get(lines["Filename"][file_index], {}).get(missed_line[0])) }}>{{ missed_line[0] }}</span>
 {%- endfor %}
             </td>
 {%- endif %}
@@ -78,7 +79,7 @@ table.code td.lineno pre {margin-right: 1rem;}
 {%- for filename, source_hunks in sources %}
 <h4 id="{{ filename }}">{{ filename }}</h4>
 {%- for hunk in source_hunks %}
-{{ render_source(hunk) }}
+{{ render_source(hunk, branch_coverage.get(filename, {})) }}
 {%- endfor %}
 {%- endfor %}
 {%- endif %}
