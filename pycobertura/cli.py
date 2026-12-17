@@ -1,4 +1,8 @@
+import os
+import shutil
+import stat
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import quote
 
 import click
@@ -74,15 +78,51 @@ def get_stylesheet_path(external_css, format, output):
     return Path(output_name + ".css")
 
 
-def generate_html_with_external_css(reporter, stylesheet_path):
+def write_html_with_external_css(reporter, output, stylesheet_path):
+    """Stage both report artifacts before replacing their published paths."""
     report = reporter.generate(stylesheet_href=quote(stylesheet_path.name, safe=""))
+    css = reporter.generate_stylesheet()
+    html_path = Path(output.name)
+    destination = stylesheet_path
     try:
-        stylesheet_path.write_text(reporter.generate_stylesheet(), encoding="utf-8")
+        # Keep the temporary files on the destination filesystem so each
+        # replacement is atomic. Do not open Click's lazy output file.
+        with TemporaryDirectory(dir=html_path.parent) as tmp:
+            staged_html = Path(tmp) / "report"
+            staged_css = Path(tmp) / "stylesheet"
+            backup_css = Path(tmp) / "previous-stylesheet"
+            for path, staged, content in (
+                (stylesheet_path, staged_css, css),
+                (html_path, staged_html, report),
+            ):
+                destination = path
+                if path.exists() and not path.is_file():
+                    raise OSError(f"{path} is not a regular file")
+                staged.write_bytes(content.encode("utf-8"))
+                if path.exists():
+                    staged.chmod(stat.S_IMODE(path.stat().st_mode))
+
+            # If publishing the HTML fails, restore the previous CSS (or
+            # remove the newly created one) so an old report stays usable.
+            destination = stylesheet_path
+            had_css = stylesheet_path.exists()
+            if had_css:
+                shutil.copy2(stylesheet_path, backup_css)
+            os.replace(staged_css, stylesheet_path)
+            destination = html_path
+            try:
+                os.replace(staged_html, html_path)
+            except OSError:
+                if had_css:
+                    os.replace(backup_css, stylesheet_path)
+                else:
+                    stylesheet_path.unlink()
+                raise
     except OSError as exc:
+        artifact = "stylesheet" if destination == stylesheet_path else "HTML report"
         raise click.ClickException(
-            f"Could not write stylesheet {stylesheet_path}: {exc}"
+            f"Could not write {artifact} {destination}: {exc}"
         ) from exc
-    return report
 
 
 @pycobertura.command()
@@ -199,15 +239,17 @@ def show(
             annotation_message=annotation_message,
         )
     elif stylesheet_path is not None:
-        report = generate_html_with_external_css(reporter, stylesheet_path)
+        write_html_with_external_css(reporter, output, stylesheet_path)
+        report = None
     else:
         report = reporter.generate()
 
-    if not isinstance(report, bytes):
-        report = report.encode("utf-8")
+    if report is not None:
+        if not isinstance(report, bytes):
+            report = report.encode("utf-8")
 
-    isatty = True if output is None else output.isatty()
-    click.echo(report, file=output, nl=isatty)
+        isatty = True if output is None else output.isatty()
+        click.echo(report, file=output, nl=isatty)
 
     if fail_threshold is not None:
         if cobertura.total_misses() > fail_threshold:
@@ -369,7 +411,13 @@ def diff(
     reporter_args = [cobertura1, cobertura2, ignore_regex]
     reporter_kwargs = {"show_source": source}
 
-    isatty = True if output is None else output.isatty()
+    # External HTML output is published by the staged writer. Accessing
+    # isatty() on the lazy output would truncate the old report prematurely.
+    isatty = (
+        False
+        if stylesheet_path is not None
+        else (True if output is None else output.isatty())
+    )
 
     if format in {"text", "csv", "json", "markdown", "yaml"}:
         color = isatty if color is None else color is True
@@ -385,14 +433,16 @@ def diff(
             annotation_title=annotation_title,
         )
     elif stylesheet_path is not None:
-        report = generate_html_with_external_css(reporter, stylesheet_path)
+        write_html_with_external_css(reporter, output, stylesheet_path)
+        report = None
     else:
         report = reporter.generate()
 
-    if not isinstance(report, bytes):
-        report = report.encode("utf-8")
+    if report is not None:
+        if not isinstance(report, bytes):
+            report = report.encode("utf-8")
 
-    click.echo(report, file=output, nl=isatty, color=color)
+        click.echo(report, file=output, nl=isatty, color=color)
 
     exit_code = get_exit_code(reporter.differ, source)
     raise SystemExit(exit_code)

@@ -160,3 +160,87 @@ def test_html_reporter_stylesheet_api(reporter_class):
     html = reporter.generate(stylesheet_href="assets/coverage.css?a=1&b=2")
     assert '<link rel="stylesheet" href="assets/coverage.css?a=1&amp;b=2">' in html
     assert "<style>" not in html
+
+
+def test_existing_report_survives_stylesheet_error(command, tmp_path):
+    cli, args, _ = command
+    output = tmp_path / "report.html"
+    output.write_bytes(b"previous HTML")
+    (tmp_path / "report.html.css").mkdir()
+    result = CliRunner().invoke(
+        cli, ["--format", "html", "--external-css", "--output", str(output), *args]
+    )
+    assert result.exit_code == ExitCodes.EXCEPTION
+    assert "Could not write stylesheet" in result.output
+    assert output.read_bytes() == b"previous HTML"
+
+
+@pytest.mark.parametrize("existing_css", [True, False])
+def test_restore_stylesheet_after_html_publish_error(
+    command, tmp_path, monkeypatch, existing_css
+):
+    from pycobertura import cli as cli_module
+
+    cli, args, _ = command
+    output = tmp_path / "report.html"
+    stylesheet = tmp_path / "report.html.css"
+    output.write_bytes(b"previous HTML")
+    if existing_css:
+        stylesheet.write_bytes(b"previous CSS")
+    replace = cli_module.os.replace
+
+    def fail_html_replace(source, destination):
+        if destination == output:
+            raise OSError("HTML publication failed")
+        return replace(source, destination)
+
+    monkeypatch.setattr(cli_module.os, "replace", fail_html_replace)
+    result = CliRunner().invoke(
+        cli, ["--format", "html", "--external-css", "--output", str(output), *args]
+    )
+    assert result.exit_code == ExitCodes.EXCEPTION
+    assert "Could not write HTML report" in result.output
+    assert output.read_bytes() == b"previous HTML"
+    if existing_css:
+        assert stylesheet.read_bytes() == b"previous CSS"
+    else:
+        assert not stylesheet.exists()
+
+
+def test_partial_stylesheet_stage_write_preserves_existing_artifacts(
+    command, tmp_path, monkeypatch
+):
+    from pathlib import Path
+
+    cli, args, _ = command
+    output = tmp_path / "report.html"
+    stylesheet = tmp_path / "report.html.css"
+    output.write_bytes(b"previous HTML")
+    stylesheet.write_bytes(b"previous CSS")
+    write = Path.write_bytes
+
+    def fail_stylesheet_write(path, data):
+        if path.name == "stylesheet":
+            write(path, data[:10])
+            raise OSError("partial write")
+        return write(path, data)
+
+    monkeypatch.setattr(Path, "write_bytes", fail_stylesheet_write)
+    result = CliRunner().invoke(
+        cli, ["--format", "html", "--external-css", "--output", str(output), *args]
+    )
+    assert result.exit_code == ExitCodes.EXCEPTION
+    assert "Could not write stylesheet" in result.output
+    assert output.read_bytes() == b"previous HTML"
+    assert stylesheet.read_bytes() == b"previous CSS"
+
+
+def test_invalid_format_preserves_existing_report(command, tmp_path):
+    cli, args, _ = command
+    output = tmp_path / "report.txt"
+    output.write_bytes(b"previous report")
+    result = CliRunner().invoke(
+        cli, ["--format", "text", "--external-css", "--output", str(output), *args]
+    )
+    assert result.exit_code == 2
+    assert output.read_bytes() == b"previous report"

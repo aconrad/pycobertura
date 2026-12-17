@@ -136,6 +136,9 @@ pycobertura show --format html --external-css --output coverage.html coverage.xm
 
 This writes `coverage.html` and a companion stylesheet, `coverage.html.css`.
 Publish both files in the same directory so the relative stylesheet link works.
+Both output files are overwritten when regenerating a report; choose an output
+path whose companion stylesheet is reserved for pycobertura. Use distinct
+output paths for concurrently running report commands.
 The flag also works with `pycobertura diff`. Without it, HTML output remains
 self-contained.
 
