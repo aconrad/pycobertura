@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Add optional `--resolve-jvm-sources` support to locate missing Java and Scala
+  types in differently named source files while preserving coverage line numbers.
+
 * Add `--sort-by-uncovered-lines` to sort output, so the file with the most missing lines is at the
   top. Thanks @guettli
 * Fix: JSON and YAML output when using `--ignore-regex` in `show` command. Thanks @OidaTiftla

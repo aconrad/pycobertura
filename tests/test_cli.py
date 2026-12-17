@@ -1255,3 +1255,23 @@ def test_diff__format_yaml__with_ignore_regex():
 
     # Verify total is present
     assert 'Filename: TOTAL' in result.output
+
+
+@pytest.mark.parametrize("command", ["show", "diff"])
+def test_resolve_jvm_sources_missing_optional_dependencies(command, monkeypatch):
+    from pycobertura import jvm_sources
+    from pycobertura.cli import show, diff
+
+    def missing_parsers():
+        raise ImportError("Install pycobertura[jvm-sources]")
+
+    monkeypatch.setattr(jvm_sources, "_parsers", missing_parsers)
+    report = "tests/dummy.original.xml"
+    args = [report] if command == "show" else [report, report]
+    result = CliRunner().invoke(
+        show if command == "show" else diff,
+        args + ["--resolve-jvm-sources"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == ExitCodes.EXCEPTION
+    assert "Install pycobertura[jvm-sources]" in result.output

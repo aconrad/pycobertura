@@ -1,5 +1,6 @@
 import codecs
 import os
+import posixpath
 import io
 import zipfile
 import subprocess
@@ -29,6 +30,16 @@ class DirectoryFileSystem(FileSystem):
         filename = self.real_filename(filename)
         return os.path.isfile(filename)
 
+    def iter_files(self, directory):
+        """Yield logical paths of files directly inside the given directory."""
+        try:
+            with os.scandir(self.real_filename(directory)) as entries:
+                for entry in entries:
+                    if entry.is_file():
+                        yield posixpath.join(directory, entry.name)
+        except (FileNotFoundError, NotADirectoryError):
+            return
+
     @contextmanager
     def open(self, filename):
         """
@@ -51,14 +62,25 @@ class ZipFileSystem(FileSystem):
         self.source_prefix = source_prefix
 
     def real_filename(self, filename):
+        filename = os.fspath(filename).replace("\\", "/")
         if self.source_prefix is not None:
-            filename = os.path.join(self.source_prefix, filename)
-
+            prefix = os.fspath(self.source_prefix).replace("\\", "/")
+            filename = posixpath.join(prefix, filename)
         return filename
 
     def has_file(self, filename):
         # FIXME: make this O(1)
         return self.real_filename(filename) in self.zipfile.namelist()
+
+    def iter_files(self, directory):
+        prefix = self.real_filename(directory).rstrip("/")
+        prefix = prefix + "/" if prefix else ""
+        prefix_length = len(prefix)
+        for name in self.zipfile.namelist():
+            if name.startswith(prefix):
+                basename = name[prefix_length:]
+                if basename and "/" not in basename:
+                    yield posixpath.join(directory, basename)
 
     @contextmanager
     def open(self, filename):
@@ -151,6 +173,28 @@ class GitFileSystem(FileSystem):
 
         real_filename = self.real_filename(filename)
         return self._git_cat_file_check(self.repository_root, real_filename)
+
+    def iter_files(self, directory):
+        submodule_ctx = self._resolve_submodule_ctx(directory)
+        if submodule_ctx is not None:
+            root, ref, path = submodule_ctx
+            spec = f"{ref}:{path}"
+        else:
+            root = self.repository_root
+            spec = self.real_filename(directory).rstrip("/")
+        try:
+            output = subprocess.check_output(
+                ["git", "ls-tree", "-z", spec], cwd=root, stderr=subprocess.DEVNULL
+            )
+        except (OSError, subprocess.CalledProcessError):
+            return
+
+        for entry in output.split(b"\0"):
+            if not entry:
+                continue
+            metadata, name = entry.split(b"\t", 1)
+            if metadata.split()[1] == b"blob":
+                yield posixpath.join(directory, name.decode("utf-8"))
 
     def _get_root_path(self, repository_folder):
         command = ["git", "rev-parse", "--show-toplevel"]
@@ -248,7 +292,7 @@ class GitFileSystem(FileSystem):
         return (submodule_root, sub_sha, rel_path)
 
 
-def filesystem_factory(source, source_prefix=None, ref=None):
+def filesystem_factory(source, source_prefix=None, ref=None, resolve_jvm_sources=False):
     """
     The argument `source` is the location of the source code provided as a
     directory path or a file object zip archive containing the source code.
@@ -258,11 +302,20 @@ def filesystem_factory(source, source_prefix=None, ref=None):
 
     The optional argument `ref` will be taken into account when instantiating a
     GitFileSystem, and it shall be a branch name, a commit ID or a git ref ID.
+
+    When resolve_jvm_sources is enabled, missing Java/Scala sources may be
+    resolved to declarations in sibling source files.
     """
     if zipfile.is_zipfile(source):
-        return ZipFileSystem(source, source_prefix=source_prefix)
+        filesystem = ZipFileSystem(source, source_prefix=source_prefix)
+    elif ref:
+        filesystem = GitFileSystem(source, ref)
+    else:
+        filesystem = DirectoryFileSystem(source, source_prefix=source_prefix)
 
-    if ref:
-        return GitFileSystem(source, ref)
+    if resolve_jvm_sources:
+        from pycobertura.jvm_sources import JvmSourceFileSystem
 
-    return DirectoryFileSystem(source, source_prefix=source_prefix)
+        filesystem = JvmSourceFileSystem(filesystem)
+
+    return filesystem

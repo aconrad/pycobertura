@@ -1,0 +1,277 @@
+import subprocess
+import zipfile
+
+from click.testing import CliRunner
+import pytest
+
+from pycobertura.cli import diff, show
+from pycobertura.filesystem import FileSystem, filesystem_factory
+
+pytest.importorskip("tree_sitter")
+pytest.importorskip("tree_sitter_java")
+pytest.importorskip("tree_sitter_scala")
+
+
+JAVA = """package example;
+public class Outer {
+    String fake = "class NotAType {}";
+    // enum Commented { A }
+    class Nested {}
+}
+@Deprecated
+enum Hidden {
+    A, B;
+}
+interface Other {}
+record Pair(int value) {}
+@interface Marker {}
+"""
+
+SCALA = """package example
+object Outer {
+  class Nested(val x: Int)
+  val fake = "object NotAType {}"
+}
+// class Commented
+class Hidden(val x: Int)
+
+object Hidden {
+  def make = new Hidden(1)
+}
+trait Other
+"""
+
+
+def source_tree(root, files):
+    for name, content in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    return root
+
+
+def read(fs, filename):
+    with fs.open(filename) as file:
+        return file.read()
+
+
+@pytest.mark.parametrize("backend", ["directory", "zip", "git"])
+def test_resolve_java_in_each_filesystem(tmp_path, backend):
+    root = source_tree(tmp_path / "source", {"example/Outer.java": JAVA})
+    if backend == "zip":
+        archive = tmp_path / "source.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            z.write(root / "example" / "Outer.java", "outer/example/Outer.java")
+        fs = filesystem_factory(
+            archive, source_prefix="outer", resolve_jvm_sources=True
+        )
+    elif backend == "git":
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-qm",
+                "source",
+            ],
+            check=True,
+        )
+        fs = filesystem_factory(str(root), ref="HEAD", resolve_jvm_sources=True)
+        # Resolution must read the chosen revision, not the current worktree.
+        (root / "example" / "Outer.java").write_text("class Changed {}")
+    else:
+        fs = filesystem_factory(
+            tmp_path, source_prefix="source", resolve_jvm_sources=True
+        )
+
+    assert fs.has_file("example/Hidden.java")
+    assert read(fs, "example/Hidden.java") == "\n" * 6 + (
+        "@Deprecated\nenum Hidden {\n    A, B;\n}\n"
+    )
+    assert read(fs, "example/Other.java") == "\n" * 10 + "interface Other {}\n"
+    assert read(fs, "example/Pair.java") == "\n" * 11 + "record Pair(int value) {}\n"
+    assert read(fs, "example/Marker.java") == "\n" * 12 + "@interface Marker {}\n"
+    assert "class Outer" in read(fs, "example/Outer.java")
+    assert not fs.has_file("example/Nested.java")
+    assert not fs.has_file("example/NotAType.java")
+    assert not fs.has_file("example/Commented.java")
+    assert not (root / "example" / "Hidden.java").exists()
+    with pytest.raises(FileSystem.FileNotFound):
+        read(fs, "example/Missing.java")
+
+
+def test_scala_classes_objects_and_companions(tmp_path):
+    root = source_tree(tmp_path, {"example/Outer.scala": SCALA})
+    fs = filesystem_factory(root, resolve_jvm_sources=True)
+    expected = (
+        "\n" * 6
+        + "class Hidden(val x: Int)\n\nobject Hidden {\n  def make = new Hidden(1)\n}\n"
+    )
+    assert read(fs, "example/Hidden.java") == expected
+    assert read(fs, "example/Hidden.scala") == expected
+    assert read(fs, "example/Nested.java") == "\n\n  class Nested(val x: Int)\n"
+    assert read(fs, "example/Other.java") == "\n" * 11 + "trait Other\n"
+    assert not fs.has_file("example/NotAType.java")
+    assert not fs.has_file("example/Commented.scala")
+    assert not fs.has_file("other/Hidden.java")
+    assert not (root / "example" / "Hidden.java").exists()
+
+
+def test_exact_path_takes_precedence_and_no_opt_in(tmp_path):
+    root = source_tree(
+        tmp_path, {"example/Outer.java": JAVA, "example/Hidden.java": "actual\n"}
+    )
+    fs = filesystem_factory(root, resolve_jvm_sources=True)
+    assert read(fs, "example/Hidden.java") == "actual\n"
+    fs = filesystem_factory(root)
+    assert not fs.has_file("example/Other.java")
+
+
+def test_ambiguous_source_is_not_guessed(tmp_path):
+    root = source_tree(
+        tmp_path, {"example/Outer.java": JAVA, "example/Misc.scala": SCALA}
+    )
+    fs = filesystem_factory(root, resolve_jvm_sources=True)
+    with pytest.raises(ValueError, match="Ambiguous source for example/Hidden.java"):
+        fs.has_file("example/Hidden.java")
+    assert read(fs, "example/Hidden.scala").startswith("\n" * 6)
+
+
+def test_invalid_or_non_jvm_sources_are_not_matched(tmp_path):
+    root = source_tree(
+        tmp_path,
+        {
+            "example/Broken.java": "class Broken { class Target",
+            "example/Other.txt": "class Target {}",
+        },
+    )
+    fs = filesystem_factory(root, resolve_jvm_sources=True)
+    assert not fs.has_file("example/Target.java")
+    assert not fs.has_file("example/Target.py")
+    assert not fs.has_file("../Target.java")
+    assert not fs.has_file("/Target.java")
+
+
+def coverage_xml(tmp_path, name, filename, line_number, hits):
+    path = tmp_path / name
+    rate = "1" if hits else "0"
+    path.write_text(f"""<coverage line-rate="{rate}"><packages><package><classes>
+        <class filename="{filename}" line-rate="{rate}"><lines>
+        <line number="{line_number}" hits="{hits}" />
+        </lines></class></classes></package></packages></coverage>""")
+    return str(path)
+
+
+@pytest.mark.parametrize(
+    "filename,source_name,code,line,expected",
+    [
+        ("example/Hidden.java", "example/Outer.java", JAVA, 9, "A, B;"),
+        ("example/Hidden.java", "example/Outer.scala", SCALA, 10, "def make"),
+    ],
+)
+def test_show_cli_highlights_unmodified_sources(
+    tmp_path, filename, source_name, code, line, expected
+):
+    root = source_tree(tmp_path / "sources", {source_name: code})
+    report = coverage_xml(tmp_path, "coverage.xml", filename, line, 0)
+    result = CliRunner().invoke(
+        show,
+        [report, "--format", "html", "--source", str(root), "--resolve-jvm-sources"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert '<span class="miss">' in result.output
+    assert expected in result.output.split('<span class="miss">')[1].split("</span>")[0]
+    assert "not found" not in result.output
+    assert not (root / filename).exists()
+
+
+def test_diff_cli_when_declaration_moves_and_line_numbers_change(tmp_path):
+    original = "package example;\nclass Outer {}\nclass Hidden {\n  int x = 1;\n}\n"
+    modified = "package example;\n\nclass Another {}\nclass Hidden {\n  int x = 2;\n}\n"
+    before = source_tree(tmp_path / "before", {"example/Outer.java": original})
+    after = source_tree(tmp_path / "after", {"example/Another.java": modified})
+    file = "example/Hidden.java"
+    old_report = coverage_xml(tmp_path, "old.xml", file, 4, 1)
+    new_report = coverage_xml(tmp_path, "new.xml", file, 5, 0)
+    result = CliRunner().invoke(
+        diff,
+        [
+            old_report,
+            new_report,
+            "--format",
+            "html",
+            "--source1",
+            str(before),
+            "--source2",
+            str(after),
+            "--resolve-jvm-sources",
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 2  # coverage worsened
+    assert '<span class="miss">  int x = 2;\n</span>' in result.output
+    assert '<span class="red">5</span>' in result.output
+    assert not (before / file).exists()
+    assert not (after / file).exists()
+
+
+def test_directory_index_is_reused(tmp_path, monkeypatch):
+    root = source_tree(tmp_path, {"example/Outer.java": JAVA})
+    from pycobertura import jvm_sources
+
+    original = jvm_sources._declaration_ranges
+    parsed = []
+
+    def spy(*args):
+        parsed.append(args[1])
+        return original(*args)
+
+    monkeypatch.setattr(jvm_sources, "_declaration_ranges", spy)
+    fs = filesystem_factory(root, resolve_jvm_sources=True)
+    assert fs.has_file("example/Hidden.java")
+    assert read(fs, "example/Other.java")
+    assert not fs.has_file("example/NotAType.java")
+    assert parsed == [".java"]
+
+
+def test_scala_reported_with_java_extension(tmp_path):
+    root = source_tree(
+        tmp_path, {"example/Hidden.scala": "package example\nclass Hidden\n"}
+    )
+    fs = filesystem_factory(root, resolve_jvm_sources=True)
+    assert read(fs, "example/Hidden.java") == "\nclass Hidden\n"
+
+
+def test_zip_source_prefix_with_windows_separators(tmp_path):
+    archive = tmp_path / "source.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("outer/src/example/Outer.java", JAVA)
+    fs = filesystem_factory(
+        archive, source_prefix="outer\\src", resolve_jvm_sources=True
+    )
+    assert read(fs, "example\\Hidden.java").splitlines()[8] == "    A, B;"
+    assert read(fs, "example\\Outer.java") == JAVA
+
+
+def test_preserve_line_numbers_with_crlf_and_unicode(tmp_path):
+    source = tmp_path / "Outer.java"
+    content = (
+        'class Outer { String s = "é"; }\r\n\r\nclass Hidden {\r\n    int n = 1;\r\n}'
+    )
+    source.write_bytes(content.encode("utf-8"))
+    fs = filesystem_factory(tmp_path, resolve_jvm_sources=True)
+    assert read(fs, "Hidden.java").splitlines() == [
+        "",
+        "",
+        "class Hidden {",
+        "    int n = 1;",
+        "}",
+    ]

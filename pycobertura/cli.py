@@ -60,6 +60,17 @@ def get_exit_code(differ: CoberturaDiff, source):
         return ExitCodes.OK
 
 
+def _source_filesystem(source, source_prefix, resolve_jvm_sources):
+    try:
+        return filesystem_factory(
+            source,
+            source_prefix=source_prefix,
+            resolve_jvm_sources=resolve_jvm_sources,
+        )
+    except ImportError as error:
+        raise click.ClickException(str(error)) from error
+
+
 @pycobertura.command()
 @click.argument("cobertura_file")
 @click.option(
@@ -118,6 +129,12 @@ def get_exit_code(differ: CoberturaDiff, source):
     "a directory prefix that is not part of the source.",
 )
 @click.option(
+    "--resolve-jvm-sources",
+    is_flag=True,
+    help="Resolve missing Java/Scala files to declarations in sibling files. "
+    "Requires the optional jvm-sources extra.",
+)
+@click.option(
     "--sort-by-uncovered-lines/--no-sort-by-uncovered-lines",
     default=False,
     help="Sort the summary so files with the most uncovered lines appear first.",
@@ -137,6 +154,7 @@ def show(
     output,
     source,
     source_prefix,
+    resolve_jvm_sources,
     sort_by_uncovered_lines,
     annotation_level,
     annotation_title,
@@ -150,7 +168,7 @@ def show(
 
     cobertura = Cobertura(
         cobertura_file,
-        filesystem=filesystem_factory(source, source_prefix=source_prefix),
+        filesystem=_source_filesystem(source, source_prefix, resolve_jvm_sources),
     )
     Reporter = reporters[format]
     reporter_kwargs = {}
@@ -264,6 +282,12 @@ directories (or zip archives). If the source is not available at all, pass
     help="Like --source-prefix1, but for applies for --source2.",
 )
 @click.option(
+    "--resolve-jvm-sources",
+    is_flag=True,
+    help="Resolve missing Java/Scala files to declarations in sibling files. "
+    "Requires the optional jvm-sources extra.",
+)
+@click.option(
     "--source/--no-source",
     default=True,
     help="Show missing lines and source code. When enabled (default), this "
@@ -302,6 +326,7 @@ def diff(
     source2,
     source_prefix1,
     source_prefix2,
+    resolve_jvm_sources,
     source,
     annotation_level,
     annotation_title,
@@ -316,10 +341,10 @@ def diff(
     if not source2:
         source2 = get_dir_from_file_path(cobertura_file2)
 
-    filesystem1 = filesystem_factory(source1, source_prefix=source_prefix1)
+    filesystem1 = _source_filesystem(source1, source_prefix1, resolve_jvm_sources)
     cobertura1 = Cobertura(cobertura_file1, filesystem=filesystem1)
 
-    filesystem2 = filesystem_factory(source2, source_prefix=source_prefix2)
+    filesystem2 = _source_filesystem(source2, source_prefix2, resolve_jvm_sources)
     cobertura2 = Cobertura(cobertura_file2, filesystem=filesystem2)
 
     Reporter = delta_reporters[format]
