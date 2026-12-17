@@ -397,11 +397,14 @@ and Scala sources, including Scala classes and companion objects reported as
 `.java` files. It reads only the relevant declaration lines with blank padding
 to preserve the original line numbers, without writing any files. Multiple
 matches in different source files are treated as ambiguous instead of guessing.
+Scala declarations are matched by package as well as type name. Synthetic
+padding preserves line numbers but is not treated as changed source in diffs.
 
 The source roots (and optional source prefixes) must still match the package
 paths in the report, and the original source must be valid UTF-8 Java or Scala
 supported by the parsers. Source directories and ZIP archives are supported; library
 users can also enable this option when using `filesystem_factory` with a Git ref.
+Keep the sources unchanged while generating a report.
 
 ## Library usage
 

@@ -7,7 +7,7 @@ import ntpath
 import os
 import posixpath
 
-from pycobertura.filesystem import FileSystem
+from pycobertura.filesystem import AmbiguousSourceError, FileSystem
 from pycobertura.utils import memoize
 
 JAVA_DECLARATIONS = {
@@ -42,25 +42,61 @@ def _parsers():
     }
 
 
-def _declaration_ranges(parser, extension, source):
+def _normalize_source(source):
+    # Tree-sitter rows advance on LF; use the same newline convention when
+    # parsing and extracting lines from every filesystem.
+    return source.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _scala_package(package, name):
+    parts = tuple(
+        child.text.decode("utf-8").strip("`") for child in name.named_children
+    )
+    if not parts:  # package object names are single identifiers
+        parts = (name.text.decode("utf-8").strip("`"),)
+    if parts[0] == "_root_":
+        return parts[1:]
+    return package + parts
+
+
+def _scala_declarations(nodes, package=()):
+    """Walk Scala declarations with their effective package scope."""
+    for node in nodes:
+        if node.type in {"package_clause", "package_object"}:
+            name = node.child_by_field_name("name")
+            if name is None:
+                continue
+            scoped_package = _scala_package(package, name)
+            body = node.child_by_field_name("body")
+            if body is not None:
+                yield from _scala_declarations(body.named_children, scoped_package)
+            else:
+                # An unbraced package clause affects subsequent siblings.
+                package = scoped_package
+            continue
+        if node.type in SCALA_DECLARATIONS:
+            yield node, package
+        yield from _scala_declarations(node.named_children, package)
+
+
+def _declaration_ranges(parser, extension, source, directory):
     """Yield (type name, start row, exclusive end row) for declarations."""
-    root = parser.parse(source.encode("utf-8")).root_node
+    root = parser.parse(_normalize_source(source).encode("utf-8")).root_node
     if root.has_error:
         return
 
-    # Java's synthetic filenames refer to top-level types. Scala's classes
-    # and objects may also live inside other declarations or package blocks.
-    declaration_types = (
-        JAVA_DECLARATIONS if extension == ".java" else SCALA_DECLARATIONS
-    )
-    nodes = list(reversed(root.named_children))
-    while nodes:
-        node = nodes.pop()
-        if extension == ".scala":
-            nodes.extend(reversed(node.named_children))
+    if extension == ".scala":
+        package = tuple(part for part in directory.split("/") if part and part != ".")
+        nodes = (
+            node
+            for node, scope in _scala_declarations(root.named_children)
+            if scope == package
+        )
+    else:
+        # Java's synthetic filenames refer to top-level types.
+        nodes = (node for node in root.named_children if node.type in JAVA_DECLARATIONS)
 
-        if node.type not in declaration_types:
-            continue
+    for node in nodes:
         name = node.child_by_field_name("name")
         if name is None:
             continue
@@ -90,7 +126,7 @@ class JvmSourceFileSystem(FileSystem):
             with self.filesystem.open(filename) as source_file:
                 source = source_file.read()
             for name, start, end in _declaration_ranges(
-                self.parsers[extension], extension, source
+                self.parsers[extension], extension, source, directory
             ):
                 index[name][filename].append((start, end))
         return index
@@ -117,13 +153,26 @@ class JvmSourceFileSystem(FileSystem):
                 if path.endswith(".scala")
             }
         if len(candidates) > 1:
-            raise ValueError(
+            raise AmbiguousSourceError(
                 f"Ambiguous source for {filename}: " + ", ".join(sorted(candidates))
             )
         return next(iter(candidates.items()), None)
 
     def has_file(self, filename):
         return self.filesystem.has_file(filename) or self._resolve(filename) is not None
+
+    def synthetic_padding(self, filename):
+        """Return one-based placeholder rows; genuine blank lines are not padding."""
+        if self.filesystem.has_file(filename):
+            return set()
+        resolved = self._resolve(filename)
+        if resolved is None:
+            return set()
+        _, ranges = resolved
+        padding = set(range(1, max(end for _, end in ranges) + 1))
+        for start, end in ranges:
+            padding.difference_update(range(start + 1, end + 1))
+        return padding
 
     @contextmanager
     def open(self, filename):
@@ -141,7 +190,7 @@ class JvmSourceFileSystem(FileSystem):
 
         source_path, ranges = resolved
         with self.filesystem.open(source_path) as source_file:
-            lines = source_file.readlines()
+            lines = io.StringIO(_normalize_source(source_file.read())).readlines()
 
         # Keep the original line numbers, while leaving unrelated declarations
         # blank. Scala companion classes and objects in the same file may share

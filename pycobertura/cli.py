@@ -1,3 +1,5 @@
+from functools import wraps
+
 import click
 
 from pycobertura.cobertura import Cobertura, CoberturaDiff
@@ -17,7 +19,7 @@ from pycobertura.reporters import (
     YamlReporterDelta,
     GitHubAnnotationReporterDelta,
 )
-from pycobertura.filesystem import filesystem_factory
+from pycobertura.filesystem import AmbiguousSourceError, filesystem_factory
 from pycobertura.utils import get_dir_from_file_path
 
 pycobertura = click.Group()
@@ -69,6 +71,17 @@ def _source_filesystem(source, source_prefix, resolve_jvm_sources):
         )
     except ImportError as error:
         raise click.ClickException(str(error)) from error
+
+
+def _handle_source_errors(func):
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except AmbiguousSourceError as error:
+            raise click.ClickException(str(error)) from error
+
+    return wrapper
 
 
 @pycobertura.command()
@@ -146,6 +159,7 @@ def _source_filesystem(source, source_prefix, resolve_jvm_sources):
     help="Return a non-zero code if the total number of uncovered statements "
     "exceeds the threshold.",
 )
+@_handle_source_errors
 def show(
     cobertura_file,
     ignore_regex,
@@ -314,6 +328,7 @@ directories (or zip archives). If the source is not available at all, pass
     type=str,
     help="annotation message for github annotation format",
 )
+@_handle_source_errors
 def diff(
     cobertura_file1,
     cobertura_file2,

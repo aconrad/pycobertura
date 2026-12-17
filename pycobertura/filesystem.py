@@ -8,6 +8,10 @@ import subprocess
 from contextlib import contextmanager
 
 
+class AmbiguousSourceError(ValueError):
+    """More than one source file matches a reported type."""
+
+
 class FileSystem:
     class FileNotFound(Exception):
         def __init__(self, path):
@@ -61,19 +65,38 @@ class ZipFileSystem(FileSystem):
         self.zipfile = zipfile.ZipFile(zip_file)
         self.source_prefix = source_prefix
 
-    def real_filename(self, filename):
+    def _normalized_filename(self, filename):
         filename = os.fspath(filename).replace("\\", "/")
         if self.source_prefix is not None:
             prefix = os.fspath(self.source_prefix).replace("\\", "/")
             filename = posixpath.join(prefix, filename)
         return filename
 
+    def real_filename(self, filename):
+        # Prefer the legacy literal ZIP member spelling, even if it uses
+        # backslashes. Try the standard ZIP spelling only as a fallback.
+        filename = os.fspath(filename)
+        if self.source_prefix is None:
+            exact_paths = (filename,)
+        else:
+            exact_paths = (
+                os.path.join(self.source_prefix, filename),
+                posixpath.join(self.source_prefix, filename),
+            )
+        for exact in exact_paths:
+            try:
+                self.zipfile.getinfo(exact)
+            except KeyError:
+                continue
+            return exact
+        return self._normalized_filename(filename)
+
     def has_file(self, filename):
         # FIXME: make this O(1)
         return self.real_filename(filename) in self.zipfile.namelist()
 
     def iter_files(self, directory):
-        prefix = self.real_filename(directory).rstrip("/")
+        prefix = self._normalized_filename(directory).rstrip("/")
         prefix = prefix + "/" if prefix else ""
         prefix_length = len(prefix)
         for name in self.zipfile.namelist():

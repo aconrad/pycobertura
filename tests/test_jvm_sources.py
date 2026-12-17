@@ -275,3 +275,122 @@ def test_preserve_line_numbers_with_crlf_and_unicode(tmp_path):
         "    int n = 1;",
         "}",
     ]
+
+
+def test_moved_declaration_with_all_changes_covered(tmp_path):
+    before = source_tree(
+        tmp_path / "before",
+        {"Outer.java": "class Outer {}\nclass Hidden {\n  int x = 1;\n}\n"},
+    )
+    after = source_tree(
+        tmp_path / "after",
+        {
+            "Outer.java": (
+                "class Outer {}\ninterface Other {}\n"
+                "class Hidden {\n  int x = 2;\n}\n"
+            )
+        },
+    )
+    old_report = coverage_xml(tmp_path, "old.xml", "Hidden.java", 3, 1)
+    new_report = coverage_xml(tmp_path, "new.xml", "Hidden.java", 4, 1)
+    result = CliRunner().invoke(
+        diff,
+        [
+            old_report,
+            new_report,
+            "--format",
+            "html",
+            "--source1",
+            str(before),
+            "--source2",
+            str(after),
+            "--resolve-jvm-sources",
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert '<span class="hit">  int x = 2;\n</span>' in result.output
+
+
+def test_synthetic_padding_keeps_real_blank_lines(tmp_path):
+    root = source_tree(
+        tmp_path, {"Outer.java": "// unrelated\nclass Hidden {\n\n  int x = 1;\n}\n"}
+    )
+    fs = filesystem_factory(root, resolve_jvm_sources=True)
+    assert fs.synthetic_padding("Hidden.java") == {1}
+    assert fs.synthetic_padding("Outer.java") == set()
+    assert read(fs, "Hidden.java").splitlines()[2] == ""
+
+
+@pytest.mark.parametrize(
+    "nested_package",
+    [
+        "package sub { class Hidden }",
+        "package sub:\n  class Hidden",
+    ],
+)
+def test_scala_package_scope(tmp_path, nested_package):
+    root = source_tree(
+        tmp_path,
+        {
+            "example/Outer.scala": f"package example\n{nested_package}\nclass Outer\n",
+            "example/Types.scala": (
+                "package example {\n  class Hidden\n" "  object Hidden\n}\n"
+            ),
+        },
+    )
+    fs = filesystem_factory(root, resolve_jvm_sources=True)
+    assert read(fs, "example/Hidden.java") == "\n  class Hidden\n  object Hidden\n"
+    (root / "example" / "Types.scala").unlink()
+    fs = filesystem_factory(root, resolve_jvm_sources=True)
+    assert not fs.has_file("example/Hidden.java")
+
+
+def test_scala_sequential_package_clauses(tmp_path):
+    root = source_tree(
+        tmp_path,
+        {"example/sub/Outer.scala": ("package example\npackage sub\nclass Hidden\n")},
+    )
+    fs = filesystem_factory(root, resolve_jvm_sources=True)
+    assert read(fs, "example/sub/Hidden.java") == "\n\nclass Hidden\n"
+
+
+def test_cr_only_java_source_preserves_coverage_lines(tmp_path):
+    source = tmp_path / "Outer.java"
+    source.write_bytes(b"class Outer {}\rclass Hidden {\r  int x = 1;\r}\r")
+    report = coverage_xml(tmp_path, "coverage.xml", "Hidden.java", 3, 0)
+    result = CliRunner().invoke(
+        show,
+        [
+            report,
+            "--format",
+            "html",
+            "--source",
+            str(tmp_path),
+            "--resolve-jvm-sources",
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert '<span class="miss">  int x = 1;\n</span>' in result.output
+
+
+@pytest.mark.parametrize("command", [show, diff])
+def test_ambiguous_source_cli_diagnostic(tmp_path, command):
+    root = source_tree(
+        tmp_path / "sources",
+        {"A.java": "class Hidden {}\n", "B.java": "class Hidden {}\n"},
+    )
+    report = coverage_xml(tmp_path, "coverage.xml", "Hidden.java", 1, 1)
+    args = (
+        [report, "--source", str(root)]
+        if command == show
+        else [report, report, "--source1", str(root), "--source2", str(root)]
+    )
+    result = CliRunner().invoke(
+        command,
+        [*args, "--format", "html", "--resolve-jvm-sources"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 1
+    assert "Error: Ambiguous source for Hidden.java: A.java, B.java" in result.output
