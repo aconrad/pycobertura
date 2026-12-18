@@ -208,8 +208,10 @@ The following exceptions occurred while attempting to parse the report:
             if get_line_status(line) != "partial":
                 continue
             condition = line.get("condition-coverage", "")
+            # A 20-digit count accommodates even unsigned 64-bit counters,
+            # without unbounded decimal conversion on older Python versions.
             match = re.fullmatch(
-                r"\d+(?:\.\d+)?%\s*\(\s*(\d+)\s*/\s*(\d+)\s*\)", condition
+                r"\d+(?:\.\d+)?%\s*\(\s*(\d{1,20})\s*/\s*(\d{1,20})\s*\)", condition
             )
             if match:
                 try:

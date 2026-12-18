@@ -152,3 +152,16 @@ def test_oversized_branch_counts_do_not_abort_html(tmp_path):
         document = html.fromstring(reporter.generate())
         partial = document.xpath('//span[@class="partial"]')
         assert partial and all(span.get("title") is None for span in partial)
+
+
+@pytest.mark.parametrize(
+    "condition,expected",
+    [
+        ("50% (1/" + "9" * 21 + ")", {}),
+        ("50% (" + "9" * 21 + "/2)", {}),
+        ("50% (1/18446744073709551615)", {1: (1, 18446744073709551615)}),
+    ],
+)
+def test_branch_counts_have_a_portable_digit_limit(tmp_path, condition, expected):
+    report = make_report(tmp_path, [condition], 1)
+    assert report.partial_branch_coverage("example.py") == expected
