@@ -437,10 +437,15 @@ class CoberturaDiff:
 
         """
         nonexistent = True
+        padding1 = set()
+        padding2 = set()
         if self.cobertura1.has_file(filename) and self.cobertura1.filesystem.has_file(
             filename
         ):
             lines1 = self.cobertura1.source_lines(filename)
+            padding1 = getattr(
+                self.cobertura1.filesystem, "synthetic_padding", lambda _: set()
+            )(filename)
             line_statuses1 = dict(self.cobertura1.line_statuses(filename))
             nonexistent = False
         else:
@@ -451,6 +456,9 @@ class CoberturaDiff:
             filename
         ):
             lines2 = self.cobertura2.source_lines(filename)
+            padding2 = getattr(
+                self.cobertura2.filesystem, "synthetic_padding", lambda _: set()
+            )(filename)
             line_statuses2 = dict(self.cobertura2.line_statuses(filename))
             nonexistent = False
         else:
@@ -462,7 +470,17 @@ class CoberturaDiff:
             self.cobertura2.source_lines(filename)
 
         # Build a dict of lineno2 -> lineno1
-        lineno_map = reconcile_lines(lines2, lines1)
+        if padding1 or padding2:
+            # Exclude artificial placeholders from matching. Keep original
+            # row numbers for coverage lookup and rendering.
+            real1 = [i for i in range(1, len(lines1) + 1) if i not in padding1]
+            real2 = [i for i in range(1, len(lines2) + 1) if i not in padding2]
+            mapping = reconcile_lines(
+                [lines2[i - 1] for i in real2], [lines1[i - 1] for i in real1]
+            )
+            lineno_map = {real2[i - 1]: real1[j - 1] for i, j in mapping.items()}
+        else:
+            lineno_map = reconcile_lines(lines2, lines1)
 
         # if we are using a single coverage file, we need to translate the
         # coverage of lines1 so that it corresponds to its real lines.
@@ -475,7 +493,10 @@ class CoberturaDiff:
         for lineno, source in enumerate(lines2, start=1):
             status = None
             reason = None
-            if lineno not in lineno_map:
+            if lineno in padding2:
+                # These rows were generated only to retain source offsets.
+                pass
+            elif lineno not in lineno_map:
                 # line was added or removed, just use whatever coverage status
                 # is available as there is nothing to compare against.
                 status = line_statuses2.get(lineno)

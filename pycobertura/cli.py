@@ -1,3 +1,5 @@
+from functools import wraps
+
 import click
 
 from pycobertura.cobertura import Cobertura, CoberturaDiff
@@ -17,7 +19,7 @@ from pycobertura.reporters import (
     YamlReporterDelta,
     GitHubAnnotationReporterDelta,
 )
-from pycobertura.filesystem import filesystem_factory
+from pycobertura.filesystem import SourceLookupError, filesystem_factory
 from pycobertura.utils import get_dir_from_file_path
 
 pycobertura = click.Group()
@@ -58,6 +60,32 @@ def get_exit_code(differ: CoberturaDiff, source):
             return ExitCodes.NOT_ALL_CHANGES_COVERED
     else:
         return ExitCodes.OK
+
+
+def _source_filesystem(source, source_prefix, resolve_jvm_sources):
+    try:
+        return filesystem_factory(
+            source,
+            source_prefix=source_prefix,
+            resolve_jvm_sources=resolve_jvm_sources,
+        )
+    except ImportError as error:
+        raise click.ClickException(str(error)) from error
+
+
+def _handle_source_errors(func):
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except SourceLookupError as error:
+            # Paths in reports and archives can contain terminal controls.
+            message = "".join(
+                char if char.isprintable() else repr(char)[1:-1] for char in str(error)
+            )
+            raise click.ClickException(message) from error
+
+    return wrapper
 
 
 @pycobertura.command()
@@ -118,6 +146,12 @@ def get_exit_code(differ: CoberturaDiff, source):
     "a directory prefix that is not part of the source.",
 )
 @click.option(
+    "--resolve-jvm-sources",
+    is_flag=True,
+    help="Resolve missing Java/Scala files to declarations in sibling files. "
+    "Requires the optional jvm-sources extra.",
+)
+@click.option(
     "--sort-by-uncovered-lines/--no-sort-by-uncovered-lines",
     default=False,
     help="Sort the summary so files with the most uncovered lines appear first.",
@@ -129,6 +163,7 @@ def get_exit_code(differ: CoberturaDiff, source):
     help="Return a non-zero code if the total number of uncovered statements "
     "exceeds the threshold.",
 )
+@_handle_source_errors
 def show(
     cobertura_file,
     ignore_regex,
@@ -137,6 +172,7 @@ def show(
     output,
     source,
     source_prefix,
+    resolve_jvm_sources,
     sort_by_uncovered_lines,
     annotation_level,
     annotation_title,
@@ -150,7 +186,7 @@ def show(
 
     cobertura = Cobertura(
         cobertura_file,
-        filesystem=filesystem_factory(source, source_prefix=source_prefix),
+        filesystem=_source_filesystem(source, source_prefix, resolve_jvm_sources),
     )
     Reporter = reporters[format]
     reporter_kwargs = {}
@@ -264,6 +300,12 @@ directories (or zip archives). If the source is not available at all, pass
     help="Like --source-prefix1, but for applies for --source2.",
 )
 @click.option(
+    "--resolve-jvm-sources",
+    is_flag=True,
+    help="Resolve missing Java/Scala files to declarations in sibling files. "
+    "Requires the optional jvm-sources extra.",
+)
+@click.option(
     "--source/--no-source",
     default=True,
     help="Show missing lines and source code. When enabled (default), this "
@@ -290,6 +332,7 @@ directories (or zip archives). If the source is not available at all, pass
     type=str,
     help="annotation message for github annotation format",
 )
+@_handle_source_errors
 def diff(
     cobertura_file1,
     cobertura_file2,
@@ -302,6 +345,7 @@ def diff(
     source2,
     source_prefix1,
     source_prefix2,
+    resolve_jvm_sources,
     source,
     annotation_level,
     annotation_title,
@@ -316,17 +360,25 @@ def diff(
     if not source2:
         source2 = get_dir_from_file_path(cobertura_file2)
 
-    filesystem1 = filesystem_factory(source1, source_prefix=source_prefix1)
+    filesystem1 = _source_filesystem(source1, source_prefix1, resolve_jvm_sources)
     cobertura1 = Cobertura(cobertura_file1, filesystem=filesystem1)
 
-    filesystem2 = filesystem_factory(source2, source_prefix=source_prefix2)
+    filesystem2 = _source_filesystem(source2, source_prefix2, resolve_jvm_sources)
     cobertura2 = Cobertura(cobertura_file2, filesystem=filesystem2)
 
     Reporter = delta_reporters[format]
     reporter_args = [cobertura1, cobertura2, ignore_regex]
     reporter_kwargs = {"show_source": source}
 
-    isatty = True if output is None else output.isatty()
+    # Click opens a lazy named output on isatty(), truncating an existing
+    # file before source resolution can fail. Named outputs are non-terminal
+    # by default; stdout retains its usual terminal detection.
+    if output is None:
+        isatty = True
+    elif getattr(output, "name", None) in (None, "-", "<stdout>", "<stderr>"):
+        isatty = output.isatty()
+    else:
+        isatty = False
 
     if format in {"text", "csv", "json", "markdown", "yaml"}:
         color = isatty if color is None else color is True
@@ -347,7 +399,6 @@ def diff(
     if not isinstance(report, bytes):
         report = report.encode("utf-8")
 
-    click.echo(report, file=output, nl=isatty, color=color)
-
     exit_code = get_exit_code(reporter.differ, source)
+    click.echo(report, file=output, nl=isatty, color=color)
     raise SystemExit(exit_code)

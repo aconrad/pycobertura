@@ -371,6 +371,44 @@ PYCOBERTURA_EXIT_CODE=$?
 echo $PYCOBERTURA_EXIT_CODE
 ```
 
+### Resolve Java and Scala declarations in differently named source files
+
+Some Cobertura reports identify a JVM type by a synthesized filename (for
+example, `com/example/SomeEnum.java` when `SomeEnum` is actually declared in
+`com/example/SomeClass.java`). Pycobertura can resolve these missing files
+without copying or splitting the source tree.
+
+Install the optional parsers (requires Python 3.9 or later):
+
+```sh
+pip install 'pycobertura[jvm-sources]'
+```
+
+Then enable source resolution for the report:
+
+```sh
+pycobertura show coverage.xml --format html --source src/main/java --resolve-jvm-sources
+pycobertura diff old.xml new.xml --format html --source1 old/src --source2 new/src --resolve-jvm-sources
+```
+
+Existing filenames take precedence. For a missing `.java` or `.scala` file,
+pycobertura searches its package directory for matching declarations in Java
+and Scala sources, including Scala classes and companion objects reported as
+`.java` files. It reads only the relevant declaration lines with blank padding
+to preserve the original line numbers, without writing any files. Multiple
+matches in different source files are treated as ambiguous instead of guessing.
+Java and Scala declarations are matched by package as well as type name.
+Uniquely named nested Scala types are supported; same-named types in different
+enclosing declarations are ambiguous. Synthetic padding preserves line numbers
+but is not treated as changed source in diffs.
+
+The source roots (and optional source prefixes) must still match the package
+paths in the report, and the original source must be valid UTF-8 Java or Scala
+supported by the parsers. Source directories and ZIP archives are supported; library
+users can also enable this option when using `filesystem_factory` with a Git ref.
+Keep the sources unchanged while generating a report. Use a separate filesystem
+instance for each concurrent report generation.
+
 ## Library usage
 
 Using it as a library in your Python application is easy:
