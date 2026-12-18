@@ -317,3 +317,41 @@ def test_external_css_preserves_supported_extended_attributes(tmp_path):
     assert result.exit_code == 0
     for path in (output, stylesheet):
         assert os.getxattr(path, "user.pycobertura-test") == b"keep"
+
+
+def test_external_css_rejects_missing_parent_before_dotdot(command, tmp_path):
+    cli, args, _ = command
+    output = tmp_path / "report.html"
+    stylesheet = tmp_path / "report.html.css"
+    output.write_bytes(b"old HTML")
+    stylesheet.write_bytes(b"old CSS")
+    invalid = tmp_path / "missing" / ".." / "report.html"
+    result = CliRunner().invoke(
+        cli, ["--format", "html", "--external-css", "--output", str(invalid), *args]
+    )
+    assert result.exit_code == ExitCodes.EXCEPTION
+    assert output.read_bytes() == b"old HTML"
+    assert stylesheet.read_bytes() == b"old CSS"
+
+
+def test_external_css_rejects_companion_link_outside_output_dir(command, tmp_path):
+    cli, args, _ = command
+    report_dir = tmp_path / "reports"
+    report_dir.mkdir()
+    output = report_dir / "report.html"
+    stylesheet = report_dir / "report.html.css"
+    unrelated = tmp_path / "unrelated.css"
+    output.write_bytes(b"old HTML")
+    unrelated.write_bytes(b"unrelated file")
+    try:
+        stylesheet.symlink_to(unrelated)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable")
+    result = CliRunner().invoke(
+        cli, ["--format", "html", "--external-css", "--output", str(output), *args]
+    )
+    assert result.exit_code == ExitCodes.EXCEPTION
+    assert "must resolve inside the report directory" in result.output
+    assert stylesheet.is_symlink()
+    assert output.read_bytes() == b"old HTML"
+    assert unrelated.read_bytes() == b"unrelated file"

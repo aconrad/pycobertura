@@ -137,9 +137,12 @@ pycobertura show --format html --external-css --output coverage.html coverage.xm
 This writes `coverage.html` and a companion stylesheet, `coverage.html.css`.
 Publish both files in the same directory so the relative stylesheet link works.
 Both output files are overwritten when regenerating a report; choose an output
-path whose companion stylesheet is reserved for pycobertura. Use distinct
-output paths for concurrently running report commands. Existing symlinks are
-followed when publishing each artifact. Both files are staged, but publication
+path whose companion stylesheet is reserved for pycobertura. All HTML and
+stylesheet paths must be mutually distinct across report commands. Use a
+trusted output directory. Existing non-dangling symlinks are followed, but
+the automatically named stylesheet must resolve inside the output directory.
+If existing artifact ownership cannot be preserved, publication fails rather
+than silently changing ownership. Both files are staged, but publication
 of two separate files is not atomic as a pair; if HTML publication fails,
 pycobertura attempts to restore the previous stylesheet.
 The flag also works with `pycobertura diff`. Without it, HTML output remains

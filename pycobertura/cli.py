@@ -88,6 +88,16 @@ def _copy_artifact_metadata(source, target):
     shutil.copystat(source, target)
 
 
+def _resolve_artifact_target(path):
+    """Resolve existing links, allowing only a nonexistent final filename."""
+    try:
+        return path.resolve(strict=True)
+    except FileNotFoundError:
+        if path.is_symlink():
+            raise
+        return path.parent.resolve(strict=True) / path.name
+
+
 def write_html_with_external_css(reporter, output, stylesheet_path):
     """Stage both report artifacts before replacing their published paths."""
     report = reporter.generate(stylesheet_href=quote(stylesheet_path.name, safe=""))
@@ -98,10 +108,17 @@ def write_html_with_external_css(reporter, output, stylesheet_path):
     try:
         # Keep links intact; each actual target can be on a different
         # filesystem, so stage each file alongside its own target.
-        css_target = stylesheet_path.resolve()
+        css_target = _resolve_artifact_target(stylesheet_path)
+        report_dir = stylesheet_path.parent.resolve(strict=True)
+        try:
+            css_target.relative_to(report_dir)
+        except ValueError as exc:
+            raise OSError(
+                "Companion stylesheet must resolve inside the report directory"
+            ) from exc
         destination = html_path
         artifact = "HTML report"
-        html_target = html_path.resolve()
+        html_target = _resolve_artifact_target(html_path)
         if css_target == html_target:
             raise OSError("HTML report and stylesheet must have distinct targets")
 
