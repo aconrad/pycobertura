@@ -110,16 +110,20 @@ def write_html_with_external_css(reporter, output, stylesheet_path):
         # filesystem, so stage each file alongside its own target.
         css_target = _resolve_artifact_target(stylesheet_path)
         report_dir = stylesheet_path.parent.resolve(strict=True)
-        try:
-            css_target.relative_to(report_dir)
-        except ValueError as exc:
+        # Compare filesystem identity, not spelling (e.g. on case-insensitive
+        # macOS volumes, Reports/ and reports/ can be the same directory).
+        if not any(parent.samefile(report_dir) for parent in css_target.parents):
             raise OSError(
                 "Companion stylesheet must resolve inside the report directory"
-            ) from exc
+            )
         destination = html_path
         artifact = "HTML report"
         html_target = _resolve_artifact_target(html_path)
-        if css_target == html_target:
+        if css_target == html_target or (
+            css_target.exists()
+            and html_target.exists()
+            and css_target.samefile(html_target)
+        ):
             raise OSError("HTML report and stylesheet must have distinct targets")
 
         with ExitStack() as stack:

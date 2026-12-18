@@ -355,3 +355,49 @@ def test_external_css_rejects_companion_link_outside_output_dir(command, tmp_pat
     assert stylesheet.is_symlink()
     assert output.read_bytes() == b"old HTML"
     assert unrelated.read_bytes() == b"unrelated file"
+
+
+def test_external_css_accepts_case_insensitive_directory_alias(command, tmp_path):
+    cli, args, expected_exit_code = command
+    report_dir = tmp_path / "Reports"
+    report_dir.mkdir()
+    alias_dir = tmp_path / "reports"
+    if not alias_dir.is_dir() or not alias_dir.samefile(report_dir):
+        pytest.skip("requires a case-insensitive filesystem")
+    target = report_dir / "theme.css"
+    target.write_bytes(b"old CSS")
+    output = alias_dir / "report.html"
+    stylesheet = alias_dir / "report.html.css"
+    try:
+        stylesheet.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable")
+    result = CliRunner().invoke(
+        cli, ["--format", "html", "--external-css", "--output", str(output), *args]
+    )
+    assert result.exit_code == expected_exit_code
+    assert stylesheet.is_symlink()
+    assert '<link rel="stylesheet" href="report.html.css">' in output.read_text()
+    assert ".hit {" in target.read_text()
+
+
+def test_external_css_rejects_artifacts_targeting_same_file(command, tmp_path):
+    cli, args, _ = command
+    output = tmp_path / "Report.html"
+    output.write_bytes(b"existing report")
+    # Use a case alias when available, otherwise the literal output path.
+    target = tmp_path / "report.html"
+    if not target.is_file() or not target.samefile(output):
+        target = output
+    stylesheet = tmp_path / "Report.html.css"
+    try:
+        stylesheet.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable")
+    result = CliRunner().invoke(
+        cli, ["--format", "html", "--external-css", "--output", str(output), *args]
+    )
+    assert result.exit_code == ExitCodes.EXCEPTION
+    assert "must have distinct targets" in result.output
+    assert output.read_bytes() == b"existing report"
+    assert stylesheet.is_symlink()
