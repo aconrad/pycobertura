@@ -59,7 +59,7 @@ def _scala_package(package, name):
     return package + parts
 
 
-def _scala_declarations(nodes, package=()):
+def _scala_declarations(nodes, package=(), enclosing=()):
     """Walk Scala declarations with their effective package scope."""
     for node in nodes:
         if node.type in {"package_clause", "package_object"}:
@@ -69,39 +69,76 @@ def _scala_declarations(nodes, package=()):
             scoped_package = _scala_package(package, name)
             body = node.child_by_field_name("body")
             if body is not None:
-                yield from _scala_declarations(body.named_children, scoped_package)
+                yield from _scala_declarations(
+                    body.named_children, scoped_package, enclosing
+                )
             else:
                 # An unbraced package clause affects subsequent siblings.
                 package = scoped_package
             continue
+        child_scope = enclosing
         if node.type in SCALA_DECLARATIONS:
-            yield node, package
-        yield from _scala_declarations(node.named_children, package)
+            yield node, package, enclosing
+            # Distinct enclosing declarations are distinct type scopes, even
+            # when they are companions or have the same simple name.
+            child_scope = enclosing + (node.start_byte,)
+        yield from _scala_declarations(node.named_children, package, child_scope)
+
+
+def _java_package(root):
+    for declaration in root.named_children:
+        if declaration.type != "package_declaration":
+            continue
+        name = next(
+            (
+                node
+                for node in declaration.named_children
+                if node.type in {"identifier", "scoped_identifier"}
+            ),
+            None,
+        )
+        if name is None:
+            return ()
+
+        def identifiers(node):
+            if node.type == "identifier":
+                yield node.text.decode("utf-8")
+            elif node.type == "scoped_identifier":
+                for child in node.named_children:
+                    yield from identifiers(child)
+
+        return tuple(identifiers(name))
+    return ()
 
 
 def _declaration_ranges(parser, extension, source, directory):
-    """Yield (type name, start row, exclusive end row) for declarations."""
+    """Yield type names, enclosing scopes and line ranges."""
     root = parser.parse(_normalize_source(source).encode("utf-8")).root_node
     if root.has_error:
         return
 
+    package = tuple(part for part in directory.split("/") if part and part != ".")
     if extension == ".scala":
-        package = tuple(part for part in directory.split("/") if part and part != ".")
         nodes = (
-            node
-            for node, scope in _scala_declarations(root.named_children)
+            (node, enclosing)
+            for node, scope, enclosing in _scala_declarations(root.named_children)
             if scope == package
         )
     else:
+        if _java_package(root) != package:
+            return
         # Java's synthetic filenames refer to top-level types.
-        nodes = (node for node in root.named_children if node.type in JAVA_DECLARATIONS)
+        nodes = (
+            (node, ()) for node in root.named_children if node.type in JAVA_DECLARATIONS
+        )
 
-    for node in nodes:
+    for node, enclosing in nodes:
         name = node.child_by_field_name("name")
         if name is None:
             continue
         yield (
             name.text.decode("utf-8").strip("`"),
+            enclosing,
             node.start_point.row,
             node.end_point.row + bool(node.end_point.column),
         )
@@ -119,16 +156,16 @@ class JvmSourceFileSystem(FileSystem):
         # Index a package once even when many reported filenames are missing.
         # Store only source paths and row ranges, not whole parsed source trees.
         index = defaultdict(lambda: defaultdict(list))
-        for filename in sorted(set(self.filesystem.iter_files(directory))):
+        for filename in sorted(set(self.filesystem.iter_source_files(directory))):
             extension = posixpath.splitext(filename)[1]
             if extension not in self.parsers:
                 continue
-            with self.filesystem.open(filename) as source_file:
+            with self.filesystem.open_source_file(filename) as source_file:
                 source = source_file.read()
-            for name, start, end in _declaration_ranges(
+            for name, enclosing, start, end in _declaration_ranges(
                 self.parsers[extension], extension, source, directory
             ):
-                index[name][filename].append((start, end))
+                index[name][(filename, enclosing)].append((start, end))
         return index
 
     def _resolve(self, filename):
@@ -150,13 +187,18 @@ class JvmSourceFileSystem(FileSystem):
             candidates = {
                 path: ranges
                 for path, ranges in candidates.items()
-                if path.endswith(".scala")
+                if path[0].endswith(".scala")
             }
         if len(candidates) > 1:
+            paths = [path for path, _ in sorted(candidates)]
             raise AmbiguousSourceError(
-                f"Ambiguous source for {filename}: " + ", ".join(sorted(candidates))
+                f"Ambiguous source for {filename}: " + ", ".join(paths)
             )
-        return next(iter(candidates.items()), None)
+        return next(((path, ranges) for (path, _), ranges in candidates.items()), None)
+
+    def real_filename(self, filename):
+        """Return the backend's ordinary path for an exact filename."""
+        return self.filesystem.real_filename(filename)
 
     def has_file(self, filename):
         return self.filesystem.has_file(filename) or self._resolve(filename) is not None
@@ -178,7 +220,15 @@ class JvmSourceFileSystem(FileSystem):
     def open(self, filename):
         if self.filesystem.has_file(filename):
             with self.filesystem.open(filename) as source_file:
-                yield source_file
+                if posixpath.splitext(os.fspath(filename))[1] in self.parsers:
+                    # Match the newline convention of synthetic sources even
+                    # when the declaration moves into its own physical file.
+                    with io.StringIO(
+                        _normalize_source(source_file.read())
+                    ) as normalized:
+                        yield normalized
+                else:
+                    yield source_file
             return
 
         resolved = self._resolve(filename)
@@ -189,7 +239,7 @@ class JvmSourceFileSystem(FileSystem):
             return
 
         source_path, ranges = resolved
-        with self.filesystem.open(source_path) as source_file:
+        with self.filesystem.open_source_file(source_path) as source_file:
             lines = io.StringIO(_normalize_source(source_file.read())).readlines()
 
         # Keep the original line numbers, while leaving unrelated declarations

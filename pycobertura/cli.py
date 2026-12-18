@@ -19,7 +19,7 @@ from pycobertura.reporters import (
     YamlReporterDelta,
     GitHubAnnotationReporterDelta,
 )
-from pycobertura.filesystem import AmbiguousSourceError, filesystem_factory
+from pycobertura.filesystem import SourceLookupError, filesystem_factory
 from pycobertura.utils import get_dir_from_file_path
 
 pycobertura = click.Group()
@@ -78,8 +78,12 @@ def _handle_source_errors(func):
     def wrapper(*args, **kwargs):
         try:
             return func(*args, **kwargs)
-        except AmbiguousSourceError as error:
-            raise click.ClickException(str(error)) from error
+        except SourceLookupError as error:
+            # Paths in reports and archives can contain terminal controls.
+            message = "".join(
+                char if char.isprintable() else repr(char)[1:-1] for char in str(error)
+            )
+            raise click.ClickException(message) from error
 
     return wrapper
 

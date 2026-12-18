@@ -394,3 +394,124 @@ def test_ambiguous_source_cli_diagnostic(tmp_path, command):
     )
     assert result.exit_code == 1
     assert "Error: Ambiguous source for Hidden.java: A.java, B.java" in result.output
+
+
+def test_synthetic_to_exact_crlf_source_does_not_create_edits(tmp_path):
+    before = source_tree(
+        tmp_path / "before",
+        {"Outer.java": "class Outer {}\nclass Hidden {\n  int x = 1;\n}\n"},
+    )
+    after = source_tree(
+        tmp_path / "after", {"Hidden.java": "class Hidden {\n  int x = 1;\n}\n"}
+    )
+    for root, name in [(before, "Outer.java"), (after, "Hidden.java")]:
+        path = root / name
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    old = coverage_xml(tmp_path, "old.xml", "Hidden.java", 3, 0)
+    new = coverage_xml(tmp_path, "new.xml", "Hidden.java", 2, 0)
+    result = CliRunner().invoke(
+        diff,
+        [
+            old,
+            new,
+            "--format",
+            "html",
+            "--source1",
+            str(before),
+            "--source2",
+            str(after),
+            "--resolve-jvm-sources",
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+
+
+@pytest.mark.parametrize(
+    "literal", ["outer\\src/example/Outer.java", "outer\\src\\example\\Outer.java"]
+)
+def test_zip_synthetic_sources_use_actual_members(tmp_path, literal):
+    archive = tmp_path / "source.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr(literal, "package example;\nclass Literal {}\n")
+        z.writestr(
+            "outer/src/example/Outer.java", "package example;\nclass Hidden {}\n"
+        )
+    fs = filesystem_factory(
+        archive, source_prefix="outer\\src", resolve_jvm_sources=True
+    )
+    assert read(fs, "example/Hidden.java") == "\nclass Hidden {}\n"
+    assert read(fs, "example/Literal.java") == "\nclass Literal {}\n"
+
+
+def test_java_declared_package_must_match(tmp_path):
+    root = source_tree(
+        tmp_path,
+        {
+            "example/Other.java": "package different;\nclass Hidden {}\n",
+            "example/Outer.java": "package example;\nclass Hidden {}\n",
+        },
+    )
+    fs = filesystem_factory(root, resolve_jvm_sources=True)
+    assert read(fs, "example/Hidden.java") == "\nclass Hidden {}\n"
+    (root / "example" / "Outer.java").unlink()
+    fs = filesystem_factory(root, resolve_jvm_sources=True)
+    assert not fs.has_file("example/Hidden.java")
+
+
+def test_same_named_scala_nested_types_are_ambiguous(tmp_path):
+    root = source_tree(
+        tmp_path,
+        {"Outer.scala": "object A { class Hidden }\nobject B { class Hidden }\n"},
+    )
+    fs = filesystem_factory(root, resolve_jvm_sources=True)
+    with pytest.raises(ValueError, match="Ambiguous source for Hidden.java"):
+        fs.has_file("Hidden.java")
+
+
+def test_ambiguous_cli_escapes_control_characters(tmp_path):
+    archive = tmp_path / "src.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("A\x1b[2J.java", "class Hidden {}\n")
+        z.writestr("B.java", "class Hidden {}\n")
+    report = coverage_xml(tmp_path, "coverage.xml", "Hidden.java", 1, 1)
+    result = CliRunner().invoke(
+        show,
+        [report, "--source", str(archive), "--format", "html", "--resolve-jvm-sources"],
+        catch_exceptions=False,
+        color=True,
+    )
+    assert result.exit_code == 1
+    assert "\x1b" not in result.output
+    assert r"A\x1b[2J.java" in result.output
+
+
+def test_wrapped_filesystem_real_filename(tmp_path):
+    fs = filesystem_factory(tmp_path, resolve_jvm_sources=True)
+    assert fs.real_filename("Outer.java") == str(tmp_path / "Outer.java")
+
+
+def test_invalid_git_ref_is_not_a_missing_package(tmp_path):
+    root = source_tree(tmp_path, {"Outer.java": "class Hidden {}\n"})
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "source",
+        ],
+        check=True,
+    )
+    fs = filesystem_factory(str(root), ref="HEAD", resolve_jvm_sources=True)
+    assert not fs.has_file("missing/Hidden.java")
+    fs = filesystem_factory(str(root), ref="missing-ref", resolve_jvm_sources=True)
+    with pytest.raises(ValueError, match="Unable to read Git source ref missing-ref"):
+        fs.has_file("Hidden.java")

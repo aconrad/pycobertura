@@ -8,7 +8,11 @@ import subprocess
 from contextlib import contextmanager
 
 
-class AmbiguousSourceError(ValueError):
+class SourceLookupError(ValueError):
+    """Source lookup failed rather than simply finding no matching file."""
+
+
+class AmbiguousSourceError(SourceLookupError):
     """More than one source file matches a reported type."""
 
 
@@ -17,6 +21,13 @@ class FileSystem:
         def __init__(self, path):
             super(self.__class__, self).__init__(path)
             self.path = path
+
+    def iter_source_files(self, directory):
+        """Yield backend-specific identifiers for direct source lookup."""
+        yield from self.iter_files(directory)
+
+    def open_source_file(self, identifier):
+        return self.open(identifier)
 
 
 class DirectoryFileSystem(FileSystem):
@@ -95,20 +106,28 @@ class ZipFileSystem(FileSystem):
         # FIXME: make this O(1)
         return self.real_filename(filename) in self.zipfile.namelist()
 
-    def iter_files(self, directory):
+    def iter_source_files(self, directory):
         prefix = self._normalized_filename(directory).rstrip("/")
         prefix = prefix + "/" if prefix else ""
         prefix_length = len(prefix)
         for name in self.zipfile.namelist():
-            if name.startswith(prefix):
-                basename = name[prefix_length:]
+            normalized = name.replace("\\", "/")
+            if normalized.startswith(prefix):
+                basename = normalized[prefix_length:]
                 if basename and "/" not in basename:
-                    yield posixpath.join(directory, basename)
+                    # Keep the actual ZIP member name. A normalized alias
+                    # may otherwise be redirected to a different member.
+                    yield name
+
+    def iter_files(self, directory):
+        for name in self.iter_source_files(directory):
+            yield posixpath.join(directory, name.replace("\\", "/").rsplit("/", 1)[-1])
+
+    def open(self, filename):
+        return self.open_source_file(self.real_filename(filename))
 
     @contextmanager
-    def open(self, filename):
-        filename = self.real_filename(filename)
-
+    def open_source_file(self, filename):
         try:
             with self.zipfile.open(filename) as f:
                 with io.TextIOWrapper(f, encoding="utf-8") as t:
@@ -204,12 +223,29 @@ class GitFileSystem(FileSystem):
             spec = f"{ref}:{path}"
         else:
             root = self.repository_root
+            ref = self.ref
             spec = self.real_filename(directory).rstrip("/")
         try:
             output = subprocess.check_output(
                 ["git", "ls-tree", "-z", spec], cwd=root, stderr=subprocess.DEVNULL
             )
-        except (OSError, subprocess.CalledProcessError):
+        except OSError as error:
+            raise SourceLookupError(
+                f"Unable to list Git sources for {spec}: {error}"
+            ) from error
+        except subprocess.CalledProcessError as error:
+            # Missing package directories are normal when comparing revisions.
+            # Do not silently hide an invalid or unavailable ref itself.
+            try:
+                subprocess.check_output(
+                    ["git", "rev-parse", "--verify", f"{ref}^{{tree}}"],
+                    cwd=root,
+                    stderr=subprocess.DEVNULL,
+                )
+            except (OSError, subprocess.CalledProcessError):
+                raise SourceLookupError(
+                    f"Unable to read Git source ref {ref}"
+                ) from error
             return
 
         for entry in output.split(b"\0"):
