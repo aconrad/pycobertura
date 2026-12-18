@@ -401,3 +401,23 @@ def test_external_css_rejects_artifacts_targeting_same_file(command, tmp_path):
     assert "must have distinct targets" in result.output
     assert output.read_bytes() == b"existing report"
     assert stylesheet.is_symlink()
+
+
+def test_external_css_quotes_non_utf8_filename_bytes(command, tmp_path):
+    import os
+
+    if os.name != "posix":
+        pytest.skip("requires a POSIX byte filename")
+    cli, args, expected_exit_code = command
+    output = tmp_path / os.fsdecode(b"report-\xff.html")
+    try:
+        output.write_bytes(b"old report")
+    except OSError:
+        pytest.skip("filesystem does not support non-UTF-8 filenames")
+    stylesheet = output.with_name(output.name + ".css")
+    result = CliRunner().invoke(
+        cli, ["--format", "html", "--external-css", "--output", str(output), *args]
+    )
+    assert result.exit_code == expected_exit_code
+    assert '<link rel="stylesheet" href="report-%FF.html.css">' in output.read_text()
+    assert ".hit {" in stylesheet.read_text()

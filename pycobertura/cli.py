@@ -3,7 +3,7 @@ import shutil
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import quote
+from urllib.parse import quote_from_bytes
 
 import click
 
@@ -100,7 +100,9 @@ def _resolve_artifact_target(path):
 
 def write_html_with_external_css(reporter, output, stylesheet_path):
     """Stage both report artifacts before replacing their published paths."""
-    report = reporter.generate(stylesheet_href=quote(stylesheet_path.name, safe=""))
+    report = reporter.generate(
+        stylesheet_href=quote_from_bytes(os.fsencode(stylesheet_path.name), safe="")
+    )
     css = reporter.generate_stylesheet()
     html_path = Path(output.name)
     destination = stylesheet_path
