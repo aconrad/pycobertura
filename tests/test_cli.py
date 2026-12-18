@@ -1258,7 +1258,7 @@ def test_diff__format_yaml__with_ignore_regex():
 
 
 @pytest.mark.parametrize("command", ["show", "diff"])
-def test_resolve_jvm_sources_missing_optional_dependencies(command, monkeypatch):
+def test_resolve_jvm_sources_missing_optional_dependencies(command, monkeypatch, tmp_path):
     from pycobertura import jvm_sources
     from pycobertura.cli import show, diff
 
@@ -1268,10 +1268,13 @@ def test_resolve_jvm_sources_missing_optional_dependencies(command, monkeypatch)
     monkeypatch.setattr(jvm_sources, "_parsers", missing_parsers)
     report = "tests/dummy.original.xml"
     args = [report] if command == "show" else [report, report]
+    output = tmp_path / "report.html"
+    output.write_bytes(b"existing report")
     result = CliRunner().invoke(
         show if command == "show" else diff,
-        args + ["--resolve-jvm-sources"],
+        args + ["--resolve-jvm-sources", "--output", str(output)],
         catch_exceptions=False,
     )
     assert result.exit_code == ExitCodes.EXCEPTION
     assert "Install pycobertura[jvm-sources]" in result.output
+    assert output.read_bytes() == b"existing report"

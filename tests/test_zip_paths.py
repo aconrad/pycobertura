@@ -29,3 +29,27 @@ def test_zip_literal_prefix_is_preserved(tmp_path):
     assert fs.has_file("pkg\\A.java")
     with fs.open("pkg\\A.java") as source:
         assert source.read() == "literal"
+
+
+def test_zip_slash_path_finds_backslash_member(tmp_path):
+    archive = tmp_path / "source.zip"
+    code = "package pkg;\nclass A {}\nclass Other {}\n"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("outer\\pkg\\A.java", code)
+    fs = filesystem_factory(archive, source_prefix="outer")
+    assert fs.has_file("pkg/A.java")
+    with fs.open("pkg/A.java") as source:
+        assert source.read() == code
+
+
+def test_zip_ambiguous_normalized_alias_is_not_guessed(tmp_path):
+    from pycobertura.filesystem import AmbiguousSourceError
+    import pytest
+
+    archive = tmp_path / "source.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("outer\\pkg/A.java", "first")
+        z.writestr("outer/pkg\\A.java", "second")
+    fs = filesystem_factory(archive, source_prefix="outer")
+    with pytest.raises(AmbiguousSourceError, match="Multiple ZIP members"):
+        fs.has_file("pkg/A.java")

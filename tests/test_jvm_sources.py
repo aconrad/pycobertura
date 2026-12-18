@@ -55,7 +55,7 @@ def read(fs, filename):
         return file.read()
 
 
-@pytest.mark.parametrize("backend", ["directory", "zip", "git"])
+@pytest.mark.parametrize("backend", ["directory", "zip", "git", "git-prefix"])
 def test_resolve_java_in_each_filesystem(tmp_path, backend):
     root = source_tree(tmp_path / "source", {"example/Outer.java": JAVA})
     if backend == "zip":
@@ -65,7 +65,14 @@ def test_resolve_java_in_each_filesystem(tmp_path, backend):
         fs = filesystem_factory(
             archive, source_prefix="outer", resolve_jvm_sources=True
         )
-    elif backend == "git":
+    elif backend in ("git", "git-prefix"):
+        prefix = "src/main/java" if backend == "git-prefix" else None
+        if prefix:
+            source_dir = root / prefix
+            source_dir.mkdir(parents=True)
+            (root / "example").rename(source_dir / "example")
+        else:
+            source_dir = root
         subprocess.run(["git", "init", "-q", str(root)], check=True)
         subprocess.run(["git", "-C", str(root), "add", "."], check=True)
         subprocess.run(
@@ -83,9 +90,11 @@ def test_resolve_java_in_each_filesystem(tmp_path, backend):
             ],
             check=True,
         )
-        fs = filesystem_factory(str(root), ref="HEAD", resolve_jvm_sources=True)
+        fs = filesystem_factory(
+            str(root), ref="HEAD", source_prefix=prefix, resolve_jvm_sources=True
+        )
         # Resolution must read the chosen revision, not the current worktree.
-        (root / "example" / "Outer.java").write_text("class Changed {}")
+        (source_dir / "example" / "Outer.java").write_text("class Changed {}")
     else:
         fs = filesystem_factory(
             tmp_path, source_prefix="source", resolve_jvm_sources=True
@@ -491,8 +500,8 @@ def test_wrapped_filesystem_real_filename(tmp_path):
     assert fs.real_filename("Outer.java") == str(tmp_path / "Outer.java")
 
 
-def test_invalid_git_ref_is_not_a_missing_package(tmp_path):
-    root = source_tree(tmp_path, {"Outer.java": "class Hidden {}\n"})
+def test_invalid_git_ref_is_not_a_missing_package(tmp_path, monkeypatch):
+    root = source_tree(tmp_path, {"example/Outer.java": JAVA})
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     subprocess.run(["git", "-C", str(root), "add", "."], check=True)
     subprocess.run(
@@ -515,3 +524,48 @@ def test_invalid_git_ref_is_not_a_missing_package(tmp_path):
     fs = filesystem_factory(str(root), ref="missing-ref", resolve_jvm_sources=True)
     with pytest.raises(ValueError, match="Unable to read Git source ref missing-ref"):
         fs.has_file("Hidden.java")
+
+    fs = filesystem_factory(str(root), ref="HEAD", resolve_jvm_sources=True)
+    check_output = subprocess.check_output
+
+    def broken_subtree(args, **kwargs):
+        if args == ["git", "ls-tree", "-z", "HEAD:example"]:
+            raise subprocess.CalledProcessError(128, args)
+        return check_output(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "check_output", broken_subtree)
+    with pytest.raises(ValueError, match="Unable to list Git sources for HEAD:example"):
+        fs.has_file("example/Hidden.java")
+
+
+def test_moved_declaration_with_coverage_only_regression(tmp_path):
+    from pycobertura.cobertura import CoberturaDiff, Line
+    from .utils import make_cobertura
+
+    before = source_tree(
+        tmp_path / "before",
+        {"Outer.java": "class Outer {}\nclass Hidden {\n  int x = 1;\n}\n"},
+    )
+    after = source_tree(
+        tmp_path / "after",
+        {"Other.java": "class Other {}\n\nclass Hidden {\n  int x = 1;\n}\n"},
+    )
+    old_report = coverage_xml(tmp_path, "old.xml", "Hidden.java", 3, 1)
+    new_report = coverage_xml(tmp_path, "new.xml", "Hidden.java", 4, 0)
+    differ = CoberturaDiff(
+        make_cobertura(old_report, source=before, resolve_jvm_sources=True),
+        make_cobertura(new_report, source=after, resolve_jvm_sources=True),
+    )
+    assert Line(4, "  int x = 1;\n", "miss", "cov-down") in differ.file_source(
+        "Hidden.java"
+    )
+
+
+def test_zip_backslash_member_exact_match_keeps_full_source(tmp_path):
+    archive = tmp_path / "source.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("example\\Outer.java", JAVA)
+    fs = filesystem_factory(archive, resolve_jvm_sources=True)
+    assert fs.has_file("example/Outer.java")
+    assert read(fs, "example/Outer.java") == JAVA
+    assert fs.synthetic_padding("example/Outer.java") == set()

@@ -75,6 +75,7 @@ class ZipFileSystem(FileSystem):
     def __init__(self, zip_file, source_prefix=None):
         self.zipfile = zipfile.ZipFile(zip_file)
         self.source_prefix = source_prefix
+        self._normalized_members = None
 
     def _normalized_filename(self, filename):
         filename = os.fspath(filename).replace("\\", "/")
@@ -100,7 +101,24 @@ class ZipFileSystem(FileSystem):
             except KeyError:
                 continue
             return exact
-        return self._normalized_filename(filename)
+        normalized = self._normalized_filename(filename)
+        try:
+            self.zipfile.getinfo(normalized)
+        except KeyError:
+            pass
+        else:
+            return normalized
+        if self._normalized_members is None:
+            self._normalized_members = {}
+            for name in self.zipfile.namelist():
+                key = name.replace("\\", "/")
+                self._normalized_members.setdefault(key, set()).add(name)
+        matches = self._normalized_members.get(normalized, set())
+        if len(matches) > 1:
+            raise AmbiguousSourceError(
+                f"Multiple ZIP members match {normalized}: {', '.join(sorted(matches))}"
+            )
+        return next(iter(matches), normalized)
 
     def has_file(self, filename):
         # FIXME: make this O(1)
@@ -137,13 +155,15 @@ class ZipFileSystem(FileSystem):
 
 
 class GitFileSystem(FileSystem):
-    def __init__(self, repo_folder, ref):
-        self.repository = repo_folder
+    def __init__(self, repo_folder, ref, source_prefix=None):
+        self.repository = os.fspath(repo_folder)
         self.ref = ref
         self.repository_root = self._get_root_path(repo_folder)
         # the report may have been collected in a subfolder of the repository
         # root. Each file path shall thus be completed by the prefix.
         self.prefix = self.repository.replace(self.repository_root, "").lstrip("/")
+        if source_prefix is not None:
+            self.prefix = posixpath.join(self.prefix, os.fspath(source_prefix))
         # Cache submodule paths and commit SHAs for the provided ref
         self._submodules = self._discover_submodules()
 
@@ -200,8 +220,11 @@ class GitFileSystem(FileSystem):
         Constructs the Git path for a given filename.
         This method should NOT resolve symlinks on the local disk.
         """
+        return f"{self.ref}:{self._repo_path(filename)}"
+
+    def _repo_path(self, filename):
         prefix = f"{self.prefix}/" if self.prefix else ""
-        return f"{self.ref}:{prefix}{filename}"
+        return f"{prefix}{filename}"
 
     def has_file(self, filename):
         """
@@ -224,7 +247,8 @@ class GitFileSystem(FileSystem):
         else:
             root = self.repository_root
             ref = self.ref
-            spec = self.real_filename(directory).rstrip("/")
+            path = self._repo_path(directory).rstrip("/")
+            spec = f"{ref}:{path}"
         try:
             output = subprocess.check_output(
                 ["git", "ls-tree", "-z", spec], cwd=root, stderr=subprocess.DEVNULL
@@ -246,6 +270,36 @@ class GitFileSystem(FileSystem):
                 raise SourceLookupError(
                     f"Unable to read Git source ref {ref}"
                 ) from error
+            # A readable ref does not imply that every subtree is readable.
+            # Only suppress the failure if the requested path is not a tree.
+            if posixpath.normpath(path) == ".":
+                raise SourceLookupError(
+                    f"Unable to list Git sources for {spec}"
+                ) from error
+            try:
+                entry = subprocess.check_output(
+                    [
+                        "git",
+                        "--literal-pathspecs",
+                        "ls-tree",
+                        "-z",
+                        "--full-tree",
+                        ref,
+                        "--",
+                        path,
+                    ],
+                    cwd=root,
+                    stderr=subprocess.DEVNULL,
+                )
+            except (OSError, subprocess.CalledProcessError):
+                raise SourceLookupError(
+                    f"Unable to list Git sources for {spec}"
+                ) from error
+            for item in entry.split(b"\0"):
+                if item and item.split(b"\t", 1)[0].split()[1] == b"tree":
+                    raise SourceLookupError(
+                        f"Unable to list Git sources for {spec}"
+                    ) from error
             return
 
         for entry in output.split(b"\0"):
@@ -328,7 +382,8 @@ class GitFileSystem(FileSystem):
         (submodule_root_abs_path, submodule_commit_sha, relative_path_inside_submodule).
         Otherwise, return None.
         """
-        # Find the longest matching submodule path that prefixes the filename
+        # Match against the repository-relative path, including any source prefix.
+        filename = posixpath.normpath(self._repo_path(filename))
         matching = [
             p
             for p in self._submodules.keys()
@@ -368,7 +423,7 @@ def filesystem_factory(source, source_prefix=None, ref=None, resolve_jvm_sources
     if zipfile.is_zipfile(source):
         filesystem = ZipFileSystem(source, source_prefix=source_prefix)
     elif ref:
-        filesystem = GitFileSystem(source, ref)
+        filesystem = GitFileSystem(source, ref, source_prefix=source_prefix)
     else:
         filesystem = DirectoryFileSystem(source, source_prefix=source_prefix)
 
