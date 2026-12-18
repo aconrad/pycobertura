@@ -244,3 +244,76 @@ def test_invalid_format_preserves_existing_report(command, tmp_path):
     )
     assert result.exit_code == 2
     assert output.read_bytes() == b"previous report"
+
+
+def test_external_css_updates_symlink_targets(command, tmp_path):
+    cli, args, expected_exit_code = command
+    output = tmp_path / "report.html"
+    stylesheet = tmp_path / "report.html.css"
+    target_dir = tmp_path / "targets"
+    target_dir.mkdir()
+    target_html = target_dir / "actual.html"
+    target_css = target_dir / "actual.css"
+    target_html.write_bytes(b"old HTML")
+    target_css.write_bytes(b"old CSS")
+    try:
+        output.symlink_to(target_html)
+        stylesheet.symlink_to(target_css)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable")
+    result = CliRunner().invoke(
+        cli, ["--format", "html", "--external-css", "--output", str(output), *args]
+    )
+    assert result.exit_code == expected_exit_code
+    assert output.is_symlink() and stylesheet.is_symlink()
+    assert '<link rel="stylesheet" href="report.html.css">' in target_html.read_text()
+    assert ".hit {" in target_css.read_text()
+
+
+def test_external_css_preserves_artifact_permissions(command, tmp_path):
+    import os
+    import stat
+
+    if os.name == "nt":
+        pytest.skip("POSIX permission bits are not portable to Windows")
+    cli, args, expected_exit_code = command
+    output = tmp_path / "report.html"
+    stylesheet = tmp_path / "report.html.css"
+    for path in (output, stylesheet):
+        path.write_text("old")
+        path.chmod(0o640)
+    result = CliRunner().invoke(
+        cli, ["--format", "html", "--external-css", "--output", str(output), *args]
+    )
+    assert result.exit_code == expected_exit_code
+    for path in (output, stylesheet):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+
+def test_external_css_preserves_supported_extended_attributes(tmp_path):
+    import os
+
+    if not hasattr(os, "setxattr"):
+        pytest.skip("extended attributes are unavailable")
+    output = tmp_path / "report.html"
+    stylesheet = tmp_path / "report.html.css"
+    for path in (output, stylesheet):
+        path.write_text("old")
+        try:
+            os.setxattr(path, "user.pycobertura-test", b"keep")
+        except OSError:
+            pytest.skip("filesystem does not support user extended attributes")
+    result = CliRunner().invoke(
+        show,
+        [
+            "--format",
+            "html",
+            "--external-css",
+            "--output",
+            str(output),
+            "tests/dummy.source1/coverage.xml",
+        ],
+    )
+    assert result.exit_code == 0
+    for path in (output, stylesheet):
+        assert os.getxattr(path, "user.pycobertura-test") == b"keep"

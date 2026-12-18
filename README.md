@@ -138,7 +138,10 @@ This writes `coverage.html` and a companion stylesheet, `coverage.html.css`.
 Publish both files in the same directory so the relative stylesheet link works.
 Both output files are overwritten when regenerating a report; choose an output
 path whose companion stylesheet is reserved for pycobertura. Use distinct
-output paths for concurrently running report commands.
+output paths for concurrently running report commands. Existing symlinks are
+followed when publishing each artifact. Both files are staged, but publication
+of two separate files is not atomic as a pair; if HTML publication fails,
+pycobertura attempts to restore the previous stylesheet.
 The flag also works with `pycobertura diff`. Without it, HTML output remains
 self-contained.
 

@@ -1,6 +1,6 @@
 import os
 import shutil
-import stat
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import quote
@@ -78,48 +78,74 @@ def get_stylesheet_path(external_css, format, output):
     return Path(output_name + ".css")
 
 
+def _copy_artifact_metadata(source, target):
+    """Preserve existing ownership and metadata supported by the platform."""
+    if hasattr(os, "chown"):
+        old = source.stat()
+        new = target.stat()
+        if (old.st_uid, old.st_gid) != (new.st_uid, new.st_gid):
+            os.chown(target, old.st_uid, old.st_gid)
+    shutil.copystat(source, target)
+
+
 def write_html_with_external_css(reporter, output, stylesheet_path):
     """Stage both report artifacts before replacing their published paths."""
     report = reporter.generate(stylesheet_href=quote(stylesheet_path.name, safe=""))
     css = reporter.generate_stylesheet()
     html_path = Path(output.name)
     destination = stylesheet_path
+    artifact = "stylesheet"
     try:
-        # Keep the temporary files on the destination filesystem so each
-        # replacement is atomic. Do not open Click's lazy output file.
-        with TemporaryDirectory(dir=html_path.parent) as tmp:
-            staged_html = Path(tmp) / "report"
-            staged_css = Path(tmp) / "stylesheet"
-            backup_css = Path(tmp) / "previous-stylesheet"
-            for path, staged, content in (
-                (stylesheet_path, staged_css, css),
-                (html_path, staged_html, report),
+        # Keep links intact; each actual target can be on a different
+        # filesystem, so stage each file alongside its own target.
+        css_target = stylesheet_path.resolve()
+        destination = html_path
+        artifact = "HTML report"
+        html_target = html_path.resolve()
+        if css_target == html_target:
+            raise OSError("HTML report and stylesheet must have distinct targets")
+
+        with ExitStack() as stack:
+            staged = {}
+            for path, target, label, content in (
+                (stylesheet_path, css_target, "stylesheet", css),
+                (html_path, html_target, "HTML report", report),
             ):
-                destination = path
-                if path.exists() and not path.is_file():
-                    raise OSError(f"{path} is not a regular file")
-                staged.write_bytes(content.encode("utf-8"))
-                if path.exists():
-                    staged.chmod(stat.S_IMODE(path.stat().st_mode))
+                destination, artifact = path, label
+                if target.exists() and not target.is_file():
+                    raise OSError(f"{target} is not a regular file")
+                tmp = Path(stack.enter_context(TemporaryDirectory(dir=target.parent)))
+                stage = tmp / ("stylesheet" if label == "stylesheet" else "report")
+                stage.write_bytes(content.encode("utf-8"))
+                if target.exists():
+                    _copy_artifact_metadata(target, stage)
+                    os.utime(stage, None)
+                staged[label] = stage
 
             # If publishing the HTML fails, restore the previous CSS (or
             # remove the newly created one) so an old report stays usable.
-            destination = stylesheet_path
-            had_css = stylesheet_path.exists()
+            destination, artifact = stylesheet_path, "stylesheet"
+            had_css = css_target.exists()
+            backup_css = staged["stylesheet"].parent / "previous-stylesheet"
             if had_css:
-                shutil.copy2(stylesheet_path, backup_css)
-            os.replace(staged_css, stylesheet_path)
-            destination = html_path
+                shutil.copyfile(css_target, backup_css)
+                _copy_artifact_metadata(css_target, backup_css)
+            os.replace(staged["stylesheet"], css_target)
+            destination, artifact = html_path, "HTML report"
             try:
-                os.replace(staged_html, html_path)
-            except OSError:
-                if had_css:
-                    os.replace(backup_css, stylesheet_path)
-                else:
-                    stylesheet_path.unlink()
+                os.replace(staged["HTML report"], html_target)
+            except OSError as write_error:
+                try:
+                    if had_css:
+                        os.replace(backup_css, css_target)
+                    else:
+                        css_target.unlink()
+                except OSError as rollback_error:
+                    raise OSError(
+                        f"{write_error}; could not restore stylesheet: {rollback_error}"
+                    ) from write_error
                 raise
-    except OSError as exc:
-        artifact = "stylesheet" if destination == stylesheet_path else "HTML report"
+    except (OSError, RuntimeError) as exc:
         raise click.ClickException(
             f"Could not write {artifact} {destination}: {exc}"
         ) from exc
