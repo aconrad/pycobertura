@@ -53,3 +53,20 @@ def test_zip_ambiguous_normalized_alias_is_not_guessed(tmp_path):
     fs = filesystem_factory(archive, source_prefix="outer")
     with pytest.raises(AmbiguousSourceError, match="Multiple ZIP members"):
         fs.has_file("pkg/A.java")
+
+
+def test_zip_duplicate_normalized_alias_is_not_guessed(tmp_path):
+    from pycobertura.filesystem import AmbiguousSourceError
+    import pytest
+
+    archive = tmp_path / "source.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("pkg\\A.java", "first")
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            z.writestr("pkg\\A.java", "second")
+    fs = filesystem_factory(archive)
+    with pytest.raises(AmbiguousSourceError, match="Multiple ZIP members"):
+        fs.has_file("pkg/A.java")
+    # Keep the existing literal ZIP lookup behavior.
+    with fs.open("pkg\\A.java") as source:
+        assert source.read() == "second"

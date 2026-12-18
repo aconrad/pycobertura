@@ -7,7 +7,7 @@ import ntpath
 import os
 import posixpath
 
-from pycobertura.filesystem import AmbiguousSourceError, FileSystem
+from pycobertura.filesystem import AmbiguousSourceError, FileSystem, SourceLookupError
 from pycobertura.utils import memoize
 
 JAVA_DECLARATIONS = {
@@ -160,8 +160,13 @@ class JvmSourceFileSystem(FileSystem):
             extension = posixpath.splitext(filename)[1]
             if extension not in self.parsers:
                 continue
-            with self.filesystem.open_source_file(filename) as source_file:
-                source = source_file.read()
+            try:
+                with self.filesystem.open_source_file(filename) as source_file:
+                    source = source_file.read()
+            except (OSError, UnicodeError, FileSystem.FileNotFound) as error:
+                raise SourceLookupError(
+                    f"Unable to read JVM source {filename}: {error}"
+                ) from error
             for name, enclosing, start, end in _declaration_ranges(
                 self.parsers[extension], extension, source, directory
             ):

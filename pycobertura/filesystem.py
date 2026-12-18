@@ -77,10 +77,19 @@ class ZipFileSystem(FileSystem):
         self.source_prefix = source_prefix
         self._normalized_members = None
 
+    @staticmethod
+    def _normalize_member_path(path):
+        # Normalize separators and redundant "." without collapsing "..".
+        return "/".join(
+            part
+            for part in os.fspath(path).replace("\\", "/").split("/")
+            if part != "."
+        )
+
     def _normalized_filename(self, filename):
-        filename = os.fspath(filename).replace("\\", "/")
+        filename = self._normalize_member_path(filename)
         if self.source_prefix is not None:
-            prefix = os.fspath(self.source_prefix).replace("\\", "/")
+            prefix = self._normalize_member_path(self.source_prefix)
             filename = posixpath.join(prefix, filename)
         return filename
 
@@ -111,9 +120,10 @@ class ZipFileSystem(FileSystem):
         if self._normalized_members is None:
             self._normalized_members = {}
             for name in self.zipfile.namelist():
-                key = name.replace("\\", "/")
-                self._normalized_members.setdefault(key, set()).add(name)
-        matches = self._normalized_members.get(normalized, set())
+                key = self._normalize_member_path(name)
+                # Preserve repeated physical members as well as distinct spellings.
+                self._normalized_members.setdefault(key, []).append(name)
+        matches = self._normalized_members.get(normalized, [])
         if len(matches) > 1:
             raise AmbiguousSourceError(
                 f"Multiple ZIP members match {normalized}: {', '.join(sorted(matches))}"
@@ -129,7 +139,7 @@ class ZipFileSystem(FileSystem):
         prefix = prefix + "/" if prefix else ""
         prefix_length = len(prefix)
         for name in self.zipfile.namelist():
-            normalized = name.replace("\\", "/")
+            normalized = self._normalize_member_path(name)
             if normalized.startswith(prefix):
                 basename = normalized[prefix_length:]
                 if basename and "/" not in basename:
@@ -161,9 +171,15 @@ class GitFileSystem(FileSystem):
         self.repository_root = self._get_root_path(repo_folder)
         # the report may have been collected in a subfolder of the repository
         # root. Each file path shall thus be completed by the prefix.
-        self.prefix = self.repository.replace(self.repository_root, "").lstrip("/")
+        repository = self.repository.replace(os.sep, "/")
+        repository_root = self.repository_root.replace(os.sep, "/")
+        self.prefix = repository.replace(repository_root, "").lstrip("/")
         if source_prefix is not None:
-            self.prefix = posixpath.join(self.prefix, os.fspath(source_prefix))
+            source_prefix = os.fspath(source_prefix).replace("\\", "/")
+            self.prefix = posixpath.join(self.prefix, source_prefix)
+        self.prefix = posixpath.normpath(self.prefix)
+        if self.prefix == ".":
+            self.prefix = ""
         # Cache submodule paths and commit SHAs for the provided ref
         self._submodules = self._discover_submodules()
 
@@ -173,7 +189,7 @@ class GitFileSystem(FileSystem):
         and return existence as bool.
         """
         args = ["git", "cat-file", "--batch-check", "--follow-symlinks"]
-        input_data = f"{spec}\n".encode()
+        input_data = f"{spec}\n".encode("utf-8", errors="surrogateescape")
         try:
             process = subprocess.Popen(
                 args,
@@ -194,7 +210,7 @@ class GitFileSystem(FileSystem):
         Raises FileNotFound if the object is missing or on error.
         """
         args = ["git", "cat-file", "--batch", "--follow-symlinks"]
-        input_data = f"{spec}\n".encode()
+        input_data = f"{spec}\n".encode("utf-8", errors="surrogateescape")
         try:
             process = subprocess.Popen(
                 args,
@@ -307,7 +323,9 @@ class GitFileSystem(FileSystem):
                 continue
             metadata, name = entry.split(b"\t", 1)
             if metadata.split()[1] == b"blob":
-                yield posixpath.join(directory, name.decode("utf-8"))
+                yield posixpath.join(
+                    directory, name.decode("utf-8", errors="surrogateescape")
+                )
 
     def _get_root_path(self, repository_folder):
         command = ["git", "rev-parse", "--show-toplevel"]

@@ -370,7 +370,15 @@ def diff(
     reporter_args = [cobertura1, cobertura2, ignore_regex]
     reporter_kwargs = {"show_source": source}
 
-    isatty = True if output is None else output.isatty()
+    # Click opens a lazy named output on isatty(), truncating an existing
+    # file before source resolution can fail. Named outputs are non-terminal
+    # by default; stdout retains its usual terminal detection.
+    if output is None:
+        isatty = True
+    elif getattr(output, "name", None) in (None, "-", "<stdout>", "<stderr>"):
+        isatty = output.isatty()
+    else:
+        isatty = False
 
     if format in {"text", "csv", "json", "markdown", "yaml"}:
         color = isatty if color is None else color is True
@@ -391,7 +399,6 @@ def diff(
     if not isinstance(report, bytes):
         report = report.encode("utf-8")
 
-    click.echo(report, file=output, nl=isatty, color=color)
-
     exit_code = get_exit_code(reporter.differ, source)
+    click.echo(report, file=output, nl=isatty, color=color)
     raise SystemExit(exit_code)

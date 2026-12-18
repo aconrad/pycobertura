@@ -55,7 +55,19 @@ def read(fs, filename):
         return file.read()
 
 
-@pytest.mark.parametrize("backend", ["directory", "zip", "git", "git-prefix"])
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "directory",
+        "zip",
+        "git",
+        "git-prefix",
+        "git-prefix-slash",
+        "git-prefix-windows",
+        "git-root-dot",
+        "git-non-utf8",
+    ],
+)
 def test_resolve_java_in_each_filesystem(tmp_path, backend):
     root = source_tree(tmp_path / "source", {"example/Outer.java": JAVA})
     if backend == "zip":
@@ -65,14 +77,35 @@ def test_resolve_java_in_each_filesystem(tmp_path, backend):
         fs = filesystem_factory(
             archive, source_prefix="outer", resolve_jvm_sources=True
         )
-    elif backend in ("git", "git-prefix"):
-        prefix = "src/main/java" if backend == "git-prefix" else None
-        if prefix:
-            source_dir = root / prefix
+    elif backend.startswith("git"):
+        prefix = {
+            "git": None,
+            "git-prefix": "src/main/java",
+            "git-prefix-slash": "src/main/java/",
+            "git-prefix-windows": "src\\main\\java",
+            "git-root-dot": ".",
+            "git-non-utf8": None,
+        }[backend]
+        if backend == "git-root-dot":
+            (root / "Default.java").write_text("class Default {}\nclass Hidden {}\n")
+        if prefix and prefix != ".":
+            source_dir = root / prefix.replace("\\", "/")
             source_dir.mkdir(parents=True)
             (root / "example").rename(source_dir / "example")
         else:
             source_dir = root
+        if backend == "git-non-utf8":
+            import os
+
+            if os.name != "posix":
+                pytest.skip("requires a POSIX byte filename")
+            try:
+                with open(
+                    os.fsencode(root / "example") + b"/Invalid-\xff.java", "wb"
+                ) as file:
+                    file.write(b"package example;\nclass Another {}\n")
+            except OSError:
+                pytest.skip("filesystem does not support non-UTF-8 filenames")
         subprocess.run(["git", "init", "-q", str(root)], check=True)
         subprocess.run(["git", "-C", str(root), "add", "."], check=True)
         subprocess.run(
@@ -95,6 +128,11 @@ def test_resolve_java_in_each_filesystem(tmp_path, backend):
         )
         # Resolution must read the chosen revision, not the current worktree.
         (source_dir / "example" / "Outer.java").write_text("class Changed {}")
+        if backend == "git-root-dot":
+            assert fs.has_file("Hidden.java")
+            assert read(fs, "Hidden.java") == "\nclass Hidden {}\n"
+        if backend == "git-non-utf8":
+            assert read(fs, "example/Another.java") == "\nclass Another {}\n"
     else:
         fs = filesystem_factory(
             tmp_path, source_prefix="source", resolve_jvm_sources=True
@@ -396,13 +434,16 @@ def test_ambiguous_source_cli_diagnostic(tmp_path, command):
         if command == show
         else [report, report, "--source1", str(root), "--source2", str(root)]
     )
+    output = tmp_path / "report.html"
+    output.write_bytes(b"existing report")
     result = CliRunner().invoke(
         command,
-        [*args, "--format", "html", "--resolve-jvm-sources"],
+        [*args, "--format", "html", "--resolve-jvm-sources", "--output", str(output)],
         catch_exceptions=False,
     )
     assert result.exit_code == 1
     assert "Error: Ambiguous source for Hidden.java: A.java, B.java" in result.output
+    assert output.read_bytes() == b"existing report"
 
 
 def test_synthetic_to_exact_crlf_source_does_not_create_edits(tmp_path):
@@ -569,3 +610,39 @@ def test_zip_backslash_member_exact_match_keeps_full_source(tmp_path):
     assert fs.has_file("example/Outer.java")
     assert read(fs, "example/Outer.java") == JAVA
     assert fs.synthetic_padding("example/Outer.java") == set()
+
+
+def test_zip_dot_components_preserve_exact_and_synthetic_lookup(tmp_path):
+    archive = tmp_path / "source.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("source/./example/Outer.java", JAVA)
+    fs = filesystem_factory(archive, source_prefix="./source", resolve_jvm_sources=True)
+    assert read(fs, "./example/Outer.java") == JAVA
+    assert read(fs, "./example/Hidden.java") == "\n" * 6 + (
+        "@Deprecated\nenum Hidden {\n    A, B;\n}\n"
+    )
+
+
+def test_unreadable_sibling_has_handled_cli_error(tmp_path, monkeypatch):
+    from pycobertura.filesystem import DirectoryFileSystem
+
+    root = source_tree(
+        tmp_path / "sources",
+        {"A.java": "class Hidden {}\n", "B.java": "class Other {}\n"},
+    )
+    original = DirectoryFileSystem.open_source_file
+
+    def inaccessible(fs, filename):
+        if filename == "B.java":
+            raise PermissionError("test read failure")
+        return original(fs, filename)
+
+    monkeypatch.setattr(DirectoryFileSystem, "open_source_file", inaccessible)
+    report = coverage_xml(tmp_path, "coverage.xml", "Hidden.java", 1, 1)
+    result = CliRunner().invoke(
+        show,
+        [report, "--format", "html", "--source", str(root), "--resolve-jvm-sources"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 1
+    assert "Error: Unable to read JVM source B.java: test read failure" in result.output
