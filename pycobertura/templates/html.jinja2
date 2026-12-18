@@ -54,7 +54,7 @@ pre {line-height: 1.3}
 {%- from 'macro.source.jinja2' import render_source -%}
 {%- for filename, source in sources %}
 <h4 id="{{ filename }}">{{ filename }}</h4>
-{{ render_source(source) }}
+{{ render_source(source, branch_coverage.get(filename, {})) }}
 {%- endfor %}
 {% else %}
 <p>{{ no_file_sources_message }}</p>

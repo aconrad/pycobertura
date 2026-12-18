@@ -234,6 +234,10 @@ class HtmlReporter(Reporter):
             lines=rows,
             footer=footer,
             sources=sources,
+            branch_coverage={
+                filename: self.cobertura.partial_branch_coverage(filename)
+                for filename, _ in sources
+            },
             no_file_sources_message=self.no_file_sources_message,
         )
 
@@ -513,6 +517,10 @@ class HtmlReporterDelta(DeltaReporter):
 
         if self.show_source is True:
             render_kwargs["sources"] = []
+            render_kwargs["branch_coverage"] = {
+                filename: self.differ.cobertura2.partial_branch_coverage(filename)
+                for filename in self.differ.cobertura2.files()
+            }
             for filename in self.differ.files():
                 differ_file_source_hunks = self.differ.file_source_hunks(filename)
                 if differ_file_source_hunks:

@@ -1,4 +1,8 @@
-{% macro render_source(lines) -%}
+{% macro render_branch_title(status, ratio) -%}
+{%- if status == "partial" and ratio %} title="{{ ratio[0] }} of {{ ratio[1] }} branches covered"{% endif -%}
+{%- endmacro %}
+
+{% macro render_source(lines, branch_coverage) -%}
 <table class="code u-max-full-width">
   <tbody>
     <tr>
@@ -12,7 +16,7 @@
       <td class="source">
         <pre>
 {%- for line in lines -%}
-          <span class="{{ line|line_status }}">{{ line.source|escape }}</span>
+          <span class="{{ line|line_status }}"{{ render_branch_title(line.status, branch_coverage.get(line.number)) }}>{{ line.source|escape }}</span>
 {%- endfor -%}
         </pre>
       </td>
