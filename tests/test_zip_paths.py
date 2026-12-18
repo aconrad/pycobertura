@@ -70,3 +70,28 @@ def test_zip_duplicate_normalized_alias_is_not_guessed(tmp_path):
     # Keep the existing literal ZIP lookup behavior.
     with fs.open("pkg\\A.java") as source:
         assert source.read() == "second"
+
+
+def test_zip_separator_only_match_preserves_dot_components(tmp_path):
+    archive = tmp_path / "source.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("./pkg/A.java", "dotted")
+        z.writestr("pkg/A.java", "bare")
+    fs = filesystem_factory(archive)
+    with fs.open("./pkg\\A.java") as source:
+        assert source.read() == "dotted"
+    with fs.open("pkg/A.java") as source:
+        assert source.read() == "bare"
+
+
+def test_zip_multiple_dot_aliases_are_ambiguous(tmp_path):
+    from pycobertura.filesystem import AmbiguousSourceError
+    import pytest
+
+    archive = tmp_path / "source.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("./pkg/A.java", "dotted")
+        z.writestr("pkg/A.java", "bare")
+    fs = filesystem_factory(archive)
+    with pytest.raises(AmbiguousSourceError, match="Multiple ZIP members"):
+        fs.has_file("pkg/./A.java")

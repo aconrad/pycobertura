@@ -64,6 +64,7 @@ def read(fs, filename):
         "git-prefix",
         "git-prefix-slash",
         "git-prefix-windows",
+        "git-prefix-literal-backslash",
         "git-root-dot",
         "git-non-utf8",
     ],
@@ -83,13 +84,26 @@ def test_resolve_java_in_each_filesystem(tmp_path, backend):
             "git-prefix": "src/main/java",
             "git-prefix-slash": "src/main/java/",
             "git-prefix-windows": "src\\main\\java",
+            "git-prefix-literal-backslash": "src\\main\\java",
             "git-root-dot": ".",
             "git-non-utf8": None,
         }[backend]
         if backend == "git-root-dot":
             (root / "Default.java").write_text("class Default {}\nclass Hidden {}\n")
         if prefix and prefix != ".":
-            source_dir = root / prefix.replace("\\", "/")
+            if backend == "git-prefix-literal-backslash":
+                import os
+
+                if os.name != "posix":
+                    pytest.skip("backslashes are literal Git path characters on POSIX")
+                source_dir = root / prefix
+                # A different source also exists at the slash-normalized alias.
+                source_tree(
+                    root / prefix.replace("\\", "/"),
+                    {"example/Outer.java": "package example; class Wrong {}\n"},
+                )
+            else:
+                source_dir = root / prefix.replace("\\", "/")
             source_dir.mkdir(parents=True)
             (root / "example").rename(source_dir / "example")
         else:
@@ -646,3 +660,51 @@ def test_unreadable_sibling_has_handled_cli_error(tmp_path, monkeypatch):
     )
     assert result.exit_code == 1
     assert "Error: Unable to read JVM source B.java: test read failure" in result.output
+
+
+def test_duplicate_zip_members_are_ambiguous_for_synthetic_lookup(tmp_path):
+    from pycobertura.filesystem import AmbiguousSourceError
+
+    archive = tmp_path / "source.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("./example/Outer.java", JAVA)
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            z.writestr("./example/Outer.java", "\n" + JAVA)
+    fs = filesystem_factory(archive, resolve_jvm_sources=True)
+    with pytest.raises(AmbiguousSourceError, match="Multiple source members"):
+        fs.has_file("example/Hidden.java")
+    assert read(fs, "./example/Outer.java") == "\n" + JAVA
+
+
+def test_wrapper_delegates_zip_source_enumeration(tmp_path):
+    archive = tmp_path / "source.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("outer/example/Outer.java", JAVA)
+    fs = filesystem_factory(archive, source_prefix="outer", resolve_jvm_sources=True)
+    assert list(fs.iter_files("example")) == ["example/Outer.java"]
+    identifiers = list(fs.iter_source_files("example"))
+    assert identifiers == ["outer/example/Outer.java"]
+    with fs.open_source_file(identifiers[0]) as source:
+        assert source.read() == JAVA
+
+
+def test_unreadable_package_has_handled_cli_error(tmp_path, monkeypatch):
+    from pycobertura.filesystem import DirectoryFileSystem
+
+    root = source_tree(tmp_path / "sources", {"example/Outer.java": JAVA})
+
+    def inaccessible(fs, directory):
+        raise PermissionError("test enumeration failure")
+
+    monkeypatch.setattr(DirectoryFileSystem, "iter_files", inaccessible)
+    report = coverage_xml(tmp_path, "coverage.xml", "example/Hidden.java", 9, 1)
+    result = CliRunner().invoke(
+        show,
+        [report, "--format", "html", "--source", str(root), "--resolve-jvm-sources"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 1
+    assert (
+        "Error: Unable to list JVM sources in example: test enumeration failure"
+        in result.output
+    )

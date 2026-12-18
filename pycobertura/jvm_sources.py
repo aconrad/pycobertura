@@ -156,10 +156,20 @@ class JvmSourceFileSystem(FileSystem):
         # Index a package once even when many reported filenames are missing.
         # Store only source paths and row ranges, not whole parsed source trees.
         index = defaultdict(lambda: defaultdict(list))
-        for filename in sorted(set(self.filesystem.iter_source_files(directory))):
+        try:
+            filenames = sorted(self.filesystem.iter_source_files(directory))
+        except OSError as error:
+            raise SourceLookupError(
+                f"Unable to list JVM sources in {directory or '.'}: {error}"
+            ) from error
+        seen = set()
+        for filename in filenames:
             extension = posixpath.splitext(filename)[1]
             if extension not in self.parsers:
                 continue
+            if filename in seen:
+                raise AmbiguousSourceError(f"Multiple source members named {filename}")
+            seen.add(filename)
             try:
                 with self.filesystem.open_source_file(filename) as source_file:
                     source = source_file.read()
@@ -200,6 +210,15 @@ class JvmSourceFileSystem(FileSystem):
                 f"Ambiguous source for {filename}: " + ", ".join(paths)
             )
         return next(((path, ranges) for (path, _), ranges in candidates.items()), None)
+
+    def iter_files(self, directory):
+        yield from self.filesystem.iter_files(directory)
+
+    def iter_source_files(self, directory):
+        yield from self.filesystem.iter_source_files(directory)
+
+    def open_source_file(self, identifier):
+        return self.filesystem.open_source_file(identifier)
 
     def real_filename(self, filename):
         """Return the backend's ordinary path for an exact filename."""

@@ -398,14 +398,16 @@ and Scala sources, including Scala classes and companion objects reported as
 to preserve the original line numbers, without writing any files. Multiple
 matches in different source files are treated as ambiguous instead of guessing.
 Java and Scala declarations are matched by package as well as type name.
-Same-named Scala types in different enclosing declarations are ambiguous. Synthetic
-padding preserves line numbers but is not treated as changed source in diffs.
+Uniquely named nested Scala types are supported; same-named types in different
+enclosing declarations are ambiguous. Synthetic padding preserves line numbers
+but is not treated as changed source in diffs.
 
 The source roots (and optional source prefixes) must still match the package
 paths in the report, and the original source must be valid UTF-8 Java or Scala
 supported by the parsers. Source directories and ZIP archives are supported; library
 users can also enable this option when using `filesystem_factory` with a Git ref.
-Keep the sources unchanged while generating a report.
+Keep the sources unchanged while generating a report. Use a separate filesystem
+instance for each concurrent report generation.
 
 ## Library usage
 

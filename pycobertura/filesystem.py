@@ -110,13 +110,20 @@ class ZipFileSystem(FileSystem):
             except KeyError:
                 continue
             return exact
-        normalized = self._normalized_filename(filename)
+        # A separator-only match retains the caller's dot components.
+        # Removing them is a weaker alias match and must not silently choose
+        # between different members.
+        separated = filename.replace("\\", "/")
+        if self.source_prefix is not None:
+            prefix = os.fspath(self.source_prefix).replace("\\", "/")
+            separated = posixpath.join(prefix, separated)
         try:
-            self.zipfile.getinfo(normalized)
+            self.zipfile.getinfo(separated)
         except KeyError:
             pass
         else:
-            return normalized
+            return separated
+        normalized = self._normalized_filename(filename)
         if self._normalized_members is None:
             self._normalized_members = {}
             for name in self.zipfile.namelist():
@@ -173,15 +180,28 @@ class GitFileSystem(FileSystem):
         # root. Each file path shall thus be completed by the prefix.
         repository = self.repository.replace(os.sep, "/")
         repository_root = self.repository_root.replace(os.sep, "/")
-        self.prefix = repository.replace(repository_root, "").lstrip("/")
+        base_prefix = repository.replace(repository_root, "").lstrip("/")
+        self.prefix = base_prefix
         if source_prefix is not None:
-            source_prefix = os.fspath(source_prefix).replace("\\", "/")
-            self.prefix = posixpath.join(self.prefix, source_prefix)
+            source_prefix = os.fspath(source_prefix).replace(os.sep, "/")
+            self.prefix = posixpath.join(base_prefix, source_prefix)
         self.prefix = posixpath.normpath(self.prefix)
         if self.prefix == ".":
             self.prefix = ""
         # Cache submodule paths and commit SHAs for the provided ref
         self._submodules = self._discover_submodules()
+
+        # On POSIX a backslash can be a literal Git path character. Preserve
+        # an existing literal prefix before trying a Windows-style alias.
+        if source_prefix is not None and "\\" in source_prefix:
+            ctx = self._resolve_submodule_ctx("")
+            root, ref, path = ctx or (self.repository_root, self.ref, self.prefix)
+            if not self._git_cat_file_check(root, f"{ref}:{path}"):
+                self.prefix = posixpath.normpath(
+                    posixpath.join(base_prefix, source_prefix.replace("\\", "/"))
+                )
+                if self.prefix == ".":
+                    self.prefix = ""
 
     def _git_cat_file_check(self, repo_root, spec):
         """
