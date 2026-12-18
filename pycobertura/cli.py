@@ -1,3 +1,10 @@
+import os
+import shutil
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import quote_from_bytes
+
 import click
 
 from pycobertura.cobertura import Cobertura, CoberturaDiff
@@ -60,6 +67,113 @@ def get_exit_code(differ: CoberturaDiff, source):
         return ExitCodes.OK
 
 
+def get_stylesheet_path(external_css, format, output):
+    if not external_css:
+        return None
+    if format != "html":
+        raise click.UsageError("--external-css requires --format html.")
+    output_name = getattr(output, "name", None)
+    if not isinstance(output_name, str) or output_name in ("-", "<stdout>"):
+        raise click.UsageError("--external-css requires --output <file>.")
+    return Path(output_name + ".css")
+
+
+def _copy_artifact_metadata(source, target):
+    """Preserve existing ownership and metadata supported by the platform."""
+    if hasattr(os, "chown"):
+        old = source.stat()
+        new = target.stat()
+        if (old.st_uid, old.st_gid) != (new.st_uid, new.st_gid):
+            os.chown(target, old.st_uid, old.st_gid)
+    shutil.copystat(source, target)
+
+
+def _resolve_artifact_target(path):
+    """Resolve existing links, allowing only a nonexistent final filename."""
+    try:
+        return path.resolve(strict=True)
+    except FileNotFoundError:
+        if path.is_symlink():
+            raise
+        return path.parent.resolve(strict=True) / path.name
+
+
+def write_html_with_external_css(reporter, output, stylesheet_path):
+    """Stage both report artifacts before replacing their published paths."""
+    report = reporter.generate(
+        stylesheet_href=quote_from_bytes(os.fsencode(stylesheet_path.name), safe="")
+    )
+    css = reporter.generate_stylesheet()
+    html_path = Path(output.name)
+    destination = stylesheet_path
+    artifact = "stylesheet"
+    try:
+        # Keep links intact; each actual target can be on a different
+        # filesystem, so stage each file alongside its own target.
+        css_target = _resolve_artifact_target(stylesheet_path)
+        report_dir = stylesheet_path.parent.resolve(strict=True)
+        # Compare filesystem identity, not spelling (e.g. on case-insensitive
+        # macOS volumes, Reports/ and reports/ can be the same directory).
+        if not any(parent.samefile(report_dir) for parent in css_target.parents):
+            raise OSError(
+                "Companion stylesheet must resolve inside the report directory"
+            )
+        destination = html_path
+        artifact = "HTML report"
+        html_target = _resolve_artifact_target(html_path)
+        if css_target == html_target or (
+            css_target.exists()
+            and html_target.exists()
+            and css_target.samefile(html_target)
+        ):
+            raise OSError("HTML report and stylesheet must have distinct targets")
+
+        with ExitStack() as stack:
+            staged = {}
+            for path, target, label, content in (
+                (stylesheet_path, css_target, "stylesheet", css),
+                (html_path, html_target, "HTML report", report),
+            ):
+                destination, artifact = path, label
+                if target.exists() and not target.is_file():
+                    raise OSError(f"{target} is not a regular file")
+                tmp = Path(stack.enter_context(TemporaryDirectory(dir=target.parent)))
+                stage = tmp / ("stylesheet" if label == "stylesheet" else "report")
+                stage.write_bytes(content.encode("utf-8"))
+                if target.exists():
+                    _copy_artifact_metadata(target, stage)
+                    os.utime(stage, None)
+                staged[label] = stage
+
+            # If publishing the HTML fails, restore the previous CSS (or
+            # remove the newly created one) so an old report stays usable.
+            destination, artifact = stylesheet_path, "stylesheet"
+            had_css = css_target.exists()
+            backup_css = staged["stylesheet"].parent / "previous-stylesheet"
+            if had_css:
+                shutil.copyfile(css_target, backup_css)
+                _copy_artifact_metadata(css_target, backup_css)
+            os.replace(staged["stylesheet"], css_target)
+            destination, artifact = html_path, "HTML report"
+            try:
+                os.replace(staged["HTML report"], html_target)
+            except OSError as write_error:
+                try:
+                    if had_css:
+                        os.replace(backup_css, css_target)
+                    else:
+                        css_target.unlink()
+                except OSError as rollback_error:
+                    raise OSError(
+                        f"{write_error}; could not restore stylesheet: {rollback_error}"
+                    ) from write_error
+                raise
+    except (OSError, RuntimeError) as exc:
+        raise click.ClickException(
+            f"Could not write {artifact} {destination}: {exc}"
+        ) from exc
+
+
 @pycobertura.command()
 @click.argument("cobertura_file")
 @click.option(
@@ -93,6 +207,11 @@ def get_exit_code(differ: CoberturaDiff, source):
     default="not covered",
     type=str,
     help="annotation message for github annotation format",
+)
+@click.option(
+    "--external-css",
+    is_flag=True,
+    help="Write HTML styles to a companion <output>.css file. Requires --output.",
 )
 @click.option(
     "-o",
@@ -135,6 +254,7 @@ def show(
     format,
     delimiter,
     output,
+    external_css,
     source,
     source_prefix,
     sort_by_uncovered_lines,
@@ -144,6 +264,8 @@ def show(
     fail_threshold,
 ):
     """show coverage summary of a Cobertura report"""
+
+    stylesheet_path = get_stylesheet_path(external_css, format, output)
 
     if not source:
         source = get_dir_from_file_path(cobertura_file)
@@ -165,14 +287,18 @@ def show(
             annotation_title=annotation_title,
             annotation_message=annotation_message,
         )
+    elif stylesheet_path is not None:
+        write_html_with_external_css(reporter, output, stylesheet_path)
+        report = None
     else:
         report = reporter.generate()
 
-    if not isinstance(report, bytes):
-        report = report.encode("utf-8")
+    if report is not None:
+        if not isinstance(report, bytes):
+            report = report.encode("utf-8")
 
-    isatty = True if output is None else output.isatty()
-    click.echo(report, file=output, nl=isatty)
+        isatty = True if output is None else output.isatty()
+        click.echo(report, file=output, nl=isatty)
 
     if fail_threshold is not None:
         if cobertura.total_misses() > fail_threshold:
@@ -226,6 +352,11 @@ directories (or zip archives). If the source is not available at all, pass
 )
 @click.option(
     "-f", "--format", default="text", type=click.Choice(list(delta_reporters))
+)
+@click.option(
+    "--external-css",
+    is_flag=True,
+    help="Write HTML styles to a companion <output>.css file. Requires --output.",
 )
 @click.option(
     "-o",
@@ -298,6 +429,7 @@ def diff(
     color,
     format,
     output,
+    external_css,
     source1,
     source2,
     source_prefix1,
@@ -308,6 +440,8 @@ def diff(
     annotation_message,
 ):
     """compare coverage of two Cobertura reports"""
+
+    stylesheet_path = get_stylesheet_path(external_css, format, output)
     # Assume that the source is located in the same directory as the provided
     # coverage files if no source directories are provided.
     if not source1:
@@ -326,7 +460,13 @@ def diff(
     reporter_args = [cobertura1, cobertura2, ignore_regex]
     reporter_kwargs = {"show_source": source}
 
-    isatty = True if output is None else output.isatty()
+    # External HTML output is published by the staged writer. Accessing
+    # isatty() on the lazy output would truncate the old report prematurely.
+    isatty = (
+        False
+        if stylesheet_path is not None
+        else (True if output is None else output.isatty())
+    )
 
     if format in {"text", "csv", "json", "markdown", "yaml"}:
         color = isatty if color is None else color is True
@@ -341,13 +481,17 @@ def diff(
             annotation_message=annotation_message,
             annotation_title=annotation_title,
         )
+    elif stylesheet_path is not None:
+        write_html_with_external_css(reporter, output, stylesheet_path)
+        report = None
     else:
         report = reporter.generate()
 
-    if not isinstance(report, bytes):
-        report = report.encode("utf-8")
+    if report is not None:
+        if not isinstance(report, bytes):
+            report = report.encode("utf-8")
 
-    click.echo(report, file=output, nl=isatty, color=color)
+        click.echo(report, file=output, nl=isatty, color=color)
 
     exit_code = get_exit_code(reporter.differ, source)
     raise SystemExit(exit_code)

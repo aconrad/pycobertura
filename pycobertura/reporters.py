@@ -212,7 +212,12 @@ class HtmlReporter(Reporter):
         )
         super(HtmlReporter, self).__init__(*args, **kwargs)
 
-    def generate(self):
+    def generate_stylesheet(self):
+        """Return the CSS used by the HTML report."""
+        return env.get_template("html.css.jinja2").render()
+
+    def generate(self, stylesheet_href=None):
+        """Generate HTML, optionally linking to an external stylesheet URL."""
         summary_lines = self.get_summary_lines()
 
         self.format_line_rates(summary_lines)
@@ -231,6 +236,7 @@ class HtmlReporter(Reporter):
 
         return template.render(
             title=self.title,
+            stylesheet_href=stylesheet_href,
             lines=rows,
             footer=footer,
             sources=sources,
@@ -497,7 +503,12 @@ class HtmlReporterDelta(DeltaReporter):
         self.show_missing = kwargs.pop("show_missing", True)
         super(HtmlReporterDelta, self).__init__(*args, **kwargs)
 
-    def generate(self):
+    def generate_stylesheet(self):
+        """Return the CSS used by the HTML report."""
+        return env.get_template("html-delta.css.jinja2").render()
+
+    def generate(self, stylesheet_href=None):
+        """Generate HTML, optionally linking to an external stylesheet URL."""
         summary_lines = self.get_summary_lines()
         template = env.get_template("html-delta.jinja2")
 
@@ -508,6 +519,7 @@ class HtmlReporterDelta(DeltaReporter):
             "lines": rows,
             "footer": footer,
             "show_missing": self.show_missing,
+            "stylesheet_href": stylesheet_href,
             "show_source": self.show_source,
         }
 
